@@ -3003,20 +3003,18 @@ function Window:_makeDraggable(handle, target, allowed)
 				Name = "WindowDragPreview",
 				Position = Offset(round(topLeft.X), round(topLeft.Y)),
 				Size = Offset(previewSize.X, previewSize.Y),
-				Bg = "Accent", BackgroundTransparency = 0.91,
-				Border = "Accent", Active = false, ZIndex = 31,
+				Bg = "Accent", BackgroundTransparency = 0.95,
+				Border = "Accent", Radius = 10,
+				Active = false, ZIndex = 31,
 			}, self.DragLayer)
 			previewGoal = preview.Position
 			previewCurrent = previewGoal
+			-- A short rounded highlight keeps the drag marker clean without
+			-- adding a second hard-edged rectangle inside the preview.
 			new("Frame", {
-				Name = "PreviewTopLine", Position = Offset(1, 1),
-				Size = Dim2(1, -2, 0, 3), Bg = "Accent",
-				BackgroundTransparency = 0.08, ZIndex = 32,
-			}, preview)
-			new("Frame", {
-				Name = "PreviewInset", Position = Offset(5, 5),
-				Size = Dim2(1, -10, 1, -10), BackgroundTransparency = 1,
-				Border = "Accent", ZIndex = 32,
+				Name = "PreviewTopLine", Position = Offset(12, 1),
+				Size = Dim2(1, -24, 0, 2), Bg = "Accent",
+				BackgroundTransparency = 0.18, Radius = 2, ZIndex = 32,
 			}, preview)
 		end
 
