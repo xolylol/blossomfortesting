@@ -2994,6 +2994,7 @@ function Window:_makeDraggable(handle, target, allowed)
 		local isMainWindow = target == self.Holder
 		local preview, moved = nil, false
 		local previewSize = target.AbsoluteSize
+		local previewGoal
 
 		if isMainWindow then
 			local topLeft = target.AbsolutePosition - self.Screen.AbsolutePosition
@@ -3021,6 +3022,7 @@ function Window:_makeDraggable(handle, target, allowed)
 			TweenService:Create(previewStroke, TweenInfo.new(0.05), {
 				Transparency = 0.15
 			}):Play()
+			previewGoal = preview.Position
 		end
 
 		beginDrag(function(point)
@@ -3035,11 +3037,9 @@ function Window:_makeDraggable(handle, target, allowed)
 					round(nextPosition.X.Offset - previewSize.X / 2),
 					round(nextPosition.Y.Offset - previewSize.Y / 2)
 				)
-				-- Same short tween used by the reference: the outline smoothly
-				-- catches up with each pointer update instead of snapping.
-				TweenService:Create(preview, TweenInfo.new(0.03), {
-					Position = previewPosition
-				}):Play()
+				-- Only update the goal here. The preview is eased once per frame
+				-- by beginDrag's onFrame callback, avoiding a new Tween per mouse event.
+				previewGoal = previewPosition
 			else
 				self.Moving = true
 				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
@@ -3070,6 +3070,11 @@ function Window:_makeDraggable(handle, target, allowed)
 				end
 			else
 				self.Moving = false
+			end
+		end, function(_, dt)
+			if isMainWindow and preview and preview.Parent and previewGoal then
+				local alpha = 1 - math.exp(-math.max(dt or 0, 0) * 18)
+				preview.Position = preview.Position:Lerp(previewGoal, alpha)
 			end
 		end)
 	end)
