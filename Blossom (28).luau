@@ -2995,6 +2995,7 @@ function Window:_makeDraggable(handle, target, allowed)
 		local isMainWindow = target == self.Holder
 		local preview, moved = nil, false
 		local previewSize = target.AbsoluteSize
+		local previewGoal, previewCurrent
 
 		if isMainWindow then
 			local topLeft = target.AbsolutePosition - self.Screen.AbsolutePosition
@@ -3005,6 +3006,8 @@ function Window:_makeDraggable(handle, target, allowed)
 				Bg = "Accent", BackgroundTransparency = 0.91,
 				Border = "Accent", Active = false, ZIndex = 31,
 			}, self.DragLayer)
+			previewGoal = preview.Position
+			previewCurrent = previewGoal
 			new("Frame", {
 				Name = "PreviewTopLine", Position = Offset(1, 1),
 				Size = Dim2(1, -2, 0, 3), Bg = "Accent",
@@ -3024,19 +3027,30 @@ function Window:_makeDraggable(handle, target, allowed)
 			self.Moved[target] = true
 			if isMainWindow then
 				local nextPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
-				snap(preview, "Position", Offset(
+				previewGoal = Offset(
 					round(nextPosition.X.Offset - previewSize.X / 2),
 					round(nextPosition.Y.Offset - previewSize.Y / 2)
-				))
+				)
 			else
 				self.Moving = true
 				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+			end
+		end, function(point, dt)
+			if isMainWindow and preview and moved then
+				-- Ease only the lightweight outline; the real GUI tree is untouched.
+				local alpha = 1 - math.exp(-dt * 20)
+				local goalX, goalY = previewGoal.X.Offset, previewGoal.Y.Offset
+				local currentX = previewCurrent.X.Offset + (goalX - previewCurrent.X.Offset) * alpha
+				local currentY = previewCurrent.Y.Offset + (goalY - previewCurrent.Y.Offset) * alpha
+				previewCurrent = Offset(currentX, currentY)
+				preview.Position = previewCurrent
 			end
 		end, function(point)
 			if isMainWindow then
 				if moved then
 					local delta = point - start
-					snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+					local finalPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
+					animate(target, "Position", finalPosition)
 				end
 				if preview then preview:Destroy() end
 			else
