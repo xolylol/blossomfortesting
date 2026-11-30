@@ -32,9 +32,6 @@
 
 	Options for Blossom.new: Title, Script, Build, Theme, MenuKey, Font (a font family string),
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
-
-	LITE MODE: set Lite = true below (default) for a very light UI: no animations, no gradients, no icon geometry, no fades.
-	The watermark and the hotkey list are exempt and keep their full look and behaviour. Lite = false gives the full version.
 ]]
 
 local Players = game:GetService("Players")
@@ -48,17 +45,6 @@ local Offset = UDim2.fromOffset
 local RGB = Color3.fromRGB
 local floor, round, abs = math.floor, math.round, math.abs
 local FULL = 99
-
-local Lite = true          -- false = full version
-local Exempt = {}          -- watermark and hotkey list: never lightened
-
-local function isExempt(inst)
-	if typeof(inst) ~= "Instance" then return false end
-	for root in Exempt do
-		if inst == root or inst:IsDescendantOf(root) then return true end
-	end
-	return false
-end
 
 -- Spacing rule: Pad around every surface, Gap between stacked items. Sizes are even so centring stays on whole pixels.
 local Metrics = {
@@ -326,18 +312,6 @@ local function untrack(entry)
 end
 
 local function animate(target, prop, goal, preset, opts)
-	-- Lite: everything jumps straight to its goal (watermark and hotkey list keep their springs).
-	if Lite and not isExempt(target) then
-		local m = Tracks[target]
-		local e = m and m[prop]
-		if e then untrack(e) end
-		target[prop] = goal
-		if opts then
-			if opts.Step then opts.Step(goal) end
-			if opts.Done then task.spawn(opts.Done) end
-		end
-		return
-	end
 	local map = Tracks[target]
 	if not map then map = {}; Tracks[target] = map end
 	local entry = map[prop]
@@ -613,7 +587,6 @@ local function centeredLabel(parent, width, o)
 end
 
 local function addGradient(inst)
-	if Lite and not isExempt(inst) then return nil end
 	local gradient = Instance.new("UIGradient")
 	gradient.Rotation = 90
 	bind(gradient, "Color", function() return ColorSequence.new(Color3.new(1, 1, 1), Current.Gradient) end)
@@ -633,7 +606,6 @@ local ShadowsAvailable = pcall(function() Instance.new("UIShadow"):Destroy() end
 local function addShadow(inst, style)
 	-- Window/popup glow removed: fewer frames, nothing extra to draw while dragging.
 	if style == "Large" then return nil end
-	if Lite then return nil end
 	if not ShadowsAvailable then return nil end
 	local preset = Shadows[style]
 	local shadow = Instance.new("UIShadow")
@@ -804,11 +776,6 @@ function Fader:_apply(alpha)
 end
 
 function Fader:Show(onDone, preset)
-	if Lite and not isExempt(self.Root) then
-		self.Root.Visible = true
-		if onDone then onDone() end
-		return
-	end
 	if not self.Entries then
 		self.Entries = captureFade(self.Root)
 		self.Alpha = 0
@@ -825,11 +792,6 @@ function Fader:Show(onDone, preset)
 end
 
 function Fader:Hide(onDone, preset)
-	if Lite and not isExempt(self.Root) then
-		self.Root.Visible = false
-		if onDone then onDone() end
-		return
-	end
 	if not self.Entries then
 		self.Entries = captureFade(self.Root)
 		self.Alpha = 1
@@ -1162,11 +1124,6 @@ end
 
 local function makeIcon(parent, name, size, color, hole, props)
 	props = props or {}
-	-- Lite: icons are empty placeholders (same size, no geometry, no download).
-	if Lite and not isExempt(parent) then
-		local stub = new("Frame", { Name = "Icon", Size = Offset(size, size), Position = props.Position, AnchorPoint = props.AnchorPoint, ZIndex = props.ZIndex }, parent)
-		return { Root = stub, Parts = {}, Update = function() end }
-	end
 	local root = new("Frame", { Name = "Icon", Size = Offset(size, size), Position = props.Position, AnchorPoint = props.AnchorPoint, ZIndex = props.ZIndex }, parent)
 	local icon = { Root = root, Parts = {} }
 	function icon.Update(preset)
@@ -3201,7 +3158,7 @@ function Window:_buildPicker()
 	-- A CanvasGroup is the only container whose UICorner clips its children, so the square
 	-- checker cells stay inside the rounded ends.
 	local alphaClip = new("CanvasGroup", { Name = "AlphaClip", BackgroundTransparency = 0, BackgroundColor3 = Color3.new(1, 1, 1), Size = Dim2(1, 0, 1, 0), Radius = Metrics.Radius }, alphaBar)
-	for column = 0, Lite and -1 or 48 do
+	for column = 0, 48 do
 		for row = 0, 2 do
 			if (column + row) % 2 == 1 then
 				new("Frame", { BackgroundTransparency = 0, BackgroundColor3 = RGB(190, 190, 190), Position = Offset(column * 4, row * 4), Size = Offset(4, 4) }, alphaClip)
@@ -4002,7 +3959,6 @@ end
 function Window:_buildWatermark(options)
 	local player = Players.LocalPlayer
 	local frame = new("Frame", { Bg = "Background", Size = Offset(298, 28), Radius = Metrics.FloatRadius, Border = "Outline", Active = true }, self.Screen)
-	Exempt[frame] = true -- watermark keeps its full look in Lite mode
 	makeIcon(frame, "logo", 16, "Accent", "Background", { Position = Offset(8, 6) })
 	self.Watermark = frame
 	local show, order, parts, layout = {}, {}, {}
@@ -4121,7 +4077,6 @@ end
 
 function Window:_buildHotkeys()
 	local holder = new("Frame", { Size = Offset(200, 300) }, self.Screen)
-	Exempt[holder] = true -- hotkey list keeps its full look in Lite mode
 	local head = new("Frame", { Bg = "Background", Position = Offset(1, 1), Size = Offset(88, 25), Radius = Metrics.FloatRadius, Border = "Outline", Active = true }, holder)
 	makeIcon(head, "keyboard", 14, "Accent", "Background", { Position = Offset(9, 5) })
 	local text = label(head, { Text = "Hotkeys", TextSize = 12, Weight = Enum.FontWeight.SemiBold, X = 31, RowH = 25 })
@@ -4180,7 +4135,6 @@ function Window:Destroy()
 	for _, entry in Active do entry.Dead = true end
 	table.clear(Active)
 	table.clear(Tracks)
-	table.clear(Exempt)
 	if FrameConnection then
 		FrameConnection:Disconnect()
 		FrameConnection = nil
@@ -4211,7 +4165,6 @@ function Blossom.new(options)
 	if options.Font then FontFamily = Fonts[options.Font] or options.Font end
 	if options.IconBase then IconBase = type(options.IconBase) == "table" and options.IconBase or { options.IconBase } end
 	if options.IconStroke then IconStroke = options.IconStroke end
-	if options.Lite ~= nil then Lite = options.Lite == true end
 	local minSize = options.MinSize or Vec2(Metrics.MinWindowW, Metrics.MinWindowH)
 	minSize = Vec2(minSize.X - minSize.X % 2, minSize.Y - minSize.Y % 2)
 	local startSize = options.Size or Vec2(Metrics.WindowW, Metrics.WindowH)
