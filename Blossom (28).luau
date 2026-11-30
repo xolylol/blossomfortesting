@@ -2989,15 +2989,59 @@ function Window:_makeDraggable(handle, target, allowed)
 		if not isClick(input) then return end
 		local start, origin = mousePos(), target.Position
 		if allowed and not allowed(start) then return end
+
+		-- The main window stays still while a lightweight outline follows the pointer.
+		-- Its real position is committed once, when the drag ends.
+		local isMainWindow = target == self.Holder
+		local preview, moved = nil, false
+		local previewSize = target.AbsoluteSize
+
+		if isMainWindow then
+			local topLeft = target.AbsolutePosition - self.Screen.AbsolutePosition
+			preview = new("Frame", {
+				Name = "WindowDragPreview",
+				Position = Offset(round(topLeft.X), round(topLeft.Y)),
+				Size = Offset(previewSize.X, previewSize.Y),
+				Bg = "Accent", BackgroundTransparency = 0.91,
+				Border = "Accent", Active = false, ZIndex = 31,
+			}, self.DragLayer)
+			new("Frame", {
+				Name = "PreviewTopLine", Position = Offset(1, 1),
+				Size = Dim2(1, -2, 0, 3), Bg = "Accent",
+				BackgroundTransparency = 0.08, ZIndex = 32,
+			}, preview)
+			new("Frame", {
+				Name = "PreviewInset", Position = Offset(5, 5),
+				Size = Dim2(1, -10, 1, -10), BackgroundTransparency = 1,
+				Border = "Accent", ZIndex = 32,
+			}, preview)
+		end
+
 		beginDrag(function(point)
 			local delta = point - start
-			if delta.Magnitude < 1 and not self.Moved[target] then return end
+			if delta.Magnitude < 1 and not moved then return end
+			moved = true
 			self.Moved[target] = true
-			-- Set directly (no spring): the window sticks to the pointer instead of trailing behind it.
-			self.Moving = true
-			snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
-		end, function()
-			self.Moving = false
+			if isMainWindow then
+				local nextPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
+				snap(preview, "Position", Offset(
+					round(nextPosition.X.Offset - previewSize.X / 2),
+					round(nextPosition.Y.Offset - previewSize.Y / 2)
+				))
+			else
+				self.Moving = true
+				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+			end
+		end, function(point)
+			if isMainWindow then
+				if moved then
+					local delta = point - start
+					snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+				end
+				if preview then preview:Destroy() end
+			else
+				self.Moving = false
+			end
 		end)
 	end)
 end
