@@ -3004,7 +3004,7 @@ function Window:_makeDraggable(handle, target, allowed)
 				Bg = "Accent", BackgroundTransparency = 1,
 				Border = "Accent", Radius = 10,
 				Active = false, ZIndex = 31,
-			}, self.DragLayer)
+			}, self.DragScreen)
 
 			-- Keep the preview rounded; only its movement/visibility animation
 			-- is copied from the reference drag implementation.
@@ -3030,6 +3030,7 @@ function Window:_makeDraggable(handle, target, allowed)
 			self.Moved[target] = true
 
 			if isMainWindow then
+				self.Moving = true -- pauses hover sweep and per-frame column checks while dragging
 				local nextPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
 				local previewPosition = Offset(
 					round(nextPosition.X.Offset - previewSize.X / 2),
@@ -3042,6 +3043,7 @@ function Window:_makeDraggable(handle, target, allowed)
 			end
 		end, function(point)
 			if isMainWindow then
+				self.Moving = false
 				if moved then
 					local delta = point - start
 					local finalPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
@@ -4207,6 +4209,7 @@ function Window:Destroy()
 	if Focus == self then Focus = nil end
 	if ScreenRef == self.Screen then ScreenRef = nil end
 	self.Screen:Destroy()
+	if self.DragScreen then self.DragScreen:Destroy() end
 	for _, list in { self.Tabs, self.Sections, self.Extras } do
 		for _, object in list do
 			if type(object) == "table" then setmetatable(object, DeadMeta) end
@@ -4263,6 +4266,11 @@ function Blossom.new(options)
 	local screen = new("ScreenGui", { Name = "Blossom", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
 	guiParent(screen)
 	win.Screen = screen
+	-- The drag outline lives in its own tiny ScreenGui. Moving anything inside the main ScreenGui makes Roblox
+	-- rebuild the geometry of the whole window (thousands of icon frames), which is what tanked FPS while dragging.
+	local dragScreen = new("ScreenGui", { Name = "BlossomDrag", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 101 })
+	guiParent(dragScreen)
+	win.DragScreen = dragScreen
 	ScreenRef = screen
 
 	local holder = new("Frame", {
