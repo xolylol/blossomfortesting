@@ -3489,9 +3489,24 @@ function Window:SetVisible(visible)
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
-	self.ModalButton.Visible = visible
-	-- No fade: animating every transparency under the window (hundreds of instances) is what dropped FPS on open.
-	self.Holder.Visible = visible
+	local scale, holder = self.OpenScale, self.Holder
+	-- Open/close grows and shrinks the window from its centre with one UIScale (cheap, no per-instance fading).
+	-- The UIScale is removed once the window is at rest so text stays crisp.
+	if visible then
+		self.ModalButton.Visible = true
+		if not holder.Visible then snap(scale, "Scale", 0.1) end
+		scale.Parent = holder
+		holder.Visible = true
+		animate(scale, "Scale", 1, "Settle", { Done = function()
+			if self.Visible then scale.Parent = nil end
+		end })
+	else
+		self.ModalButton.Visible = false
+		scale.Parent = holder
+		animate(scale, "Scale", 0.1, "Smooth", { Done = function()
+			if not self.Visible then holder.Visible = false end
+		end })
+	end
 end
 
 function Window:Toggle()
@@ -4278,6 +4293,7 @@ function Blossom.new(options)
 	}, screen)
 	win.Holder = holder
 	win:_registerScale(holder)
+	win.OpenScale = Instance.new("UIScale")
 	local root = new("Frame", { Bg = "Background", Active = true, Size = Dim2(1, 0, 1, 0), Radius = Metrics.WindowRadius, Border = "Outline" }, holder)
 	addShadow(root, "Large")
 	win.Root = root
