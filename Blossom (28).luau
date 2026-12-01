@@ -3418,14 +3418,9 @@ function Window:SetVisible(visible)
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
-	-- Plain fade, no scale. The Fader retargets mid-flight, so spamming the menu key stays smooth.
-	if visible then
-		self.ModalButton.Visible = true
-		self.Fader:Show(nil, "Soft")
-	else
-		self.ModalButton.Visible = false
-		self.Fader:Hide(nil, "Smooth")
-	end
+	-- No open/close animation: the window just appears and disappears.
+	self.ModalButton.Visible = visible
+	self.Holder.Visible = visible
 end
 
 function Window:Toggle()
