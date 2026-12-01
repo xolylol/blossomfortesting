@@ -3488,12 +3488,8 @@ function Window:SetVisible(visible)
 	self.Visible = visible
 	self:CloseFloating()
 	self.ModalButton.Visible = visible
-	-- Fade only: scaling the window resamples its text, which made the font look thin until the scale was removed.
-	if visible then
-		self.Fader:Show()
-	else
-		self.Fader:Hide()
-	end
+	-- No fade: animating every transparency under the window (hundreds of instances) is what dropped FPS on open.
+	self.Holder.Visible = visible
 end
 
 function Window:Toggle()
@@ -4421,6 +4417,10 @@ function Blossom.new(options)
 	holder.Visible, win.Visible = false, false
 	win.Watermark.Visible, win.Hotkeys.Visible = false, false
 	task.defer(function()
+		-- Hold the window back until every icon is downloaded and drawn, so it appears complete in one go.
+		local started = os.clock()
+		repeat task.wait() until next(IconPending) == nil or os.clock() - started > (options.LoadTimeout or 30)
+		task.wait()
 		if win.Screen.Parent == nil then return end
 		win:SetVisible(true)
 		win.OverlayReady = true
