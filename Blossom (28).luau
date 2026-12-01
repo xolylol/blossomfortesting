@@ -3035,11 +3035,7 @@ function Window:_makeDraggable(handle, target, allowed)
 					round(nextPosition.X.Offset - previewSize.X / 2),
 					round(nextPosition.Y.Offset - previewSize.Y / 2)
 				)
-				-- Same short tween used by the reference: the outline smoothly
-				-- catches up with each pointer update instead of snapping.
-				TweenService:Create(preview, TweenInfo.new(0.03), {
-					Position = previewPosition
-				}):Play()
+				preview.Position = previewPosition
 			else
 				self.Moving = true
 				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
