@@ -3049,9 +3049,9 @@ function Window:_makeDraggable(handle, target, allowed)
 				if moved then
 					local delta = point - start
 					local finalPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
-					TweenService:Create(target, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-						Position = finalPosition
-					}):Play()
+					-- Place the real window immediately when dragging ends.
+					-- Keep the animated preview, but do not tween the GUI itself.
+					target.Position = finalPosition
 				end
 
 				if preview then
