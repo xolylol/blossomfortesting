@@ -37,7 +37,6 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 
 local INTER = "rbxassetid://12187365364"
@@ -2990,85 +2989,15 @@ function Window:_makeDraggable(handle, target, allowed)
 		if not isClick(input) then return end
 		local start, origin = mousePos(), target.Position
 		if allowed and not allowed(start) then return end
-
-		local isMainWindow = target == self.Holder
-		local preview, moved = nil, false
-		local previewSize = target.AbsoluteSize
-
-		if isMainWindow then
-			local topLeft = target.AbsolutePosition - self.Screen.AbsolutePosition
-			preview = new("Frame", {
-				Name = "WindowDragPreview",
-				Position = Offset(round(topLeft.X), round(topLeft.Y)),
-				Size = Offset(previewSize.X, previewSize.Y),
-				Bg = "Accent", BackgroundTransparency = 1,
-				Border = "Accent", Radius = 10,
-				Active = false, ZIndex = 31,
-			}, self.DragScreen)
-
-			-- Keep the preview rounded; only its movement/visibility animation
-			-- is copied from the reference drag implementation.
-			local previewStroke = Instance.new("UIStroke")
-			previewStroke.Name = "DragPreviewStroke"
-			previewStroke.Color = preview.BackgroundColor3
-			previewStroke.Thickness = 1.5
-			previewStroke.Transparency = 1
-			previewStroke.Parent = preview
-
-			TweenService:Create(preview, TweenInfo.new(0.05), {
-				BackgroundTransparency = 0.88
-			}):Play()
-			TweenService:Create(previewStroke, TweenInfo.new(0.05), {
-				Transparency = 0.15
-			}):Play()
-		end
-
 		beginDrag(function(point)
 			local delta = point - start
-			if delta.Magnitude < 1 and not moved then return end
-			moved = true
+			if delta.Magnitude < 1 and not self.Moved[target] then return end
 			self.Moved[target] = true
-
-			if isMainWindow then
-				self.Moving = true -- pauses hover sweep and per-frame column checks while dragging
-				local nextPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
-				local previewPosition = Offset(
-					round(nextPosition.X.Offset - previewSize.X / 2),
-					round(nextPosition.Y.Offset - previewSize.Y / 2)
-				)
-				preview.Position = previewPosition
-			else
-				self.Moving = true
-				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
-			end
-		end, function(point)
-			if isMainWindow then
-				self.Moving = false
-				if moved then
-					local delta = point - start
-					local finalPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
-					-- Place the real window immediately when dragging ends.
-					-- Keep the animated preview, but do not tween the GUI itself.
-					target.Position = finalPosition
-				end
-
-				if preview then
-					local stroke = preview:FindFirstChild("DragPreviewStroke")
-					TweenService:Create(preview, TweenInfo.new(0.175), {
-						BackgroundTransparency = 1
-					}):Play()
-					if stroke then
-						TweenService:Create(stroke, TweenInfo.new(0.175), {
-							Transparency = 1
-						}):Play()
-					end
-					task.delay(0.2, function()
-						if preview and preview.Parent then preview:Destroy() end
-					end)
-				end
-			else
-				self.Moving = false
-			end
+			-- Set directly (no spring): the window sticks to the pointer instead of trailing behind it.
+			self.Moving = true
+			snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+		end, function()
+			self.Moving = false
 		end)
 	end)
 end
@@ -3489,23 +3418,13 @@ function Window:SetVisible(visible)
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
-	local scale, holder = self.OpenScale, self.Holder
-	-- Open/close grows and shrinks the window from its centre with one UIScale (cheap, no per-instance fading).
-	-- The UIScale is removed once the window is at rest so text stays crisp.
+	-- Plain fade, no scale. The Fader retargets mid-flight, so spamming the menu key stays smooth.
 	if visible then
 		self.ModalButton.Visible = true
-		if not holder.Visible then snap(scale, "Scale", 0.1) end
-		scale.Parent = holder
-		holder.Visible = true
-		animate(scale, "Scale", 1, "Settle", { Done = function()
-			if self.Visible then scale.Parent = nil end
-		end })
+		self.Fader:Show(nil, "Soft")
 	else
 		self.ModalButton.Visible = false
-		scale.Parent = holder
-		animate(scale, "Scale", 0.1, "Smooth", { Done = function()
-			if not self.Visible then holder.Visible = false end
-		end })
+		self.Fader:Hide(nil, "Smooth")
 	end
 end
 
@@ -4224,7 +4143,6 @@ function Window:Destroy()
 	if Focus == self then Focus = nil end
 	if ScreenRef == self.Screen then ScreenRef = nil end
 	self.Screen:Destroy()
-	if self.DragScreen then self.DragScreen:Destroy() end
 	for _, list in { self.Tabs, self.Sections, self.Extras } do
 		for _, object in list do
 			if type(object) == "table" then setmetatable(object, DeadMeta) end
@@ -4281,11 +4199,6 @@ function Blossom.new(options)
 	local screen = new("ScreenGui", { Name = "Blossom", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
 	guiParent(screen)
 	win.Screen = screen
-	-- The drag outline lives in its own tiny ScreenGui. Moving anything inside the main ScreenGui makes Roblox
-	-- rebuild the geometry of the whole window (thousands of icon frames), which is what tanked FPS while dragging.
-	local dragScreen = new("ScreenGui", { Name = "BlossomDrag", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 101 })
-	guiParent(dragScreen)
-	win.DragScreen = dragScreen
 	ScreenRef = screen
 
 	local holder = new("Frame", {
@@ -4293,7 +4206,6 @@ function Blossom.new(options)
 	}, screen)
 	win.Holder = holder
 	win:_registerScale(holder)
-	win.OpenScale = Instance.new("UIScale")
 	local root = new("Frame", { Bg = "Background", Active = true, Size = Dim2(1, 0, 1, 0), Radius = Metrics.WindowRadius, Border = "Outline" }, holder)
 	addShadow(root, "Large")
 	win.Root = root
@@ -4441,10 +4353,6 @@ function Blossom.new(options)
 	holder.Visible, win.Visible = false, false
 	win.Watermark.Visible, win.Hotkeys.Visible = false, false
 	task.defer(function()
-		-- Hold the window back until every icon is downloaded and drawn, so it appears complete in one go.
-		local started = os.clock()
-		repeat task.wait() until next(IconPending) == nil or os.clock() - started > (options.LoadTimeout or 30)
-		task.wait()
 		if win.Screen.Parent == nil then return end
 		win:SetVisible(true)
 		win.OverlayReady = true
