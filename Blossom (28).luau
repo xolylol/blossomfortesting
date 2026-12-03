@@ -892,7 +892,7 @@ local IconAliases = {
 }
 -- SVG text registered by name never touches the network (Library.AddIcon adds to this).
 local IconSVG = {
-	["resize"] = '<path d="M21 15l-6 6"/><path d="M21 8L8 21"/>',
+	["blossom-resize"] = '<path d="M21 15l-6 6"/><path d="M21 8L8 21"/>',
 }
 local IconGeometry, IconPending, IconText, IconFailed = {}, {}, {}, {}
 
@@ -3046,7 +3046,7 @@ end
 function Window:_buildResize()
 	local hovering, resizing = 0, false
 	local color = function() return (hovering > 0 or resizing) and Current.InactiveText or Current.Outline end
-	local grip = makeIcon(self.Root, "resize", 12, color, "Tab", { AnchorPoint = Vec2(1, 1), Position = Dim2(1, -2, 1, -2), ZIndex = 15 })
+	local grip = makeIcon(self.Root, "blossom-resize", 12, color, "Tab", { AnchorPoint = Vec2(1, 1), Position = Dim2(1, -2, 1, -2), ZIndex = 15 })
 	local function handle(name, position, size, anchor, axisX, axisY)
 		local button = new("TextButton", { Name = name, AnchorPoint = anchor, Position = position, Size = size, ZIndex = 16 }, self.Root)
 		hoverable(button, function() hovering += 1; grip.Update() end, function() hovering -= 1; grip.Update() end)
@@ -4428,7 +4428,7 @@ function Window:Destroy()
 	setmetatable(self, DeadMeta)
 end
 
-local DEFAULT_LOGO_URL = nil
+local DEFAULT_LOGO_URL = "https://raw.githubusercontent.com/xolylol/Blossom/main/chroma-5226887930251519715.png"
 
 -- Accepts an asset id (number / "123" / "rbxassetid://123"), an http(s) image URL (downloaded once into <root>/assets)
 -- or a file name already in <root>/assets. Calls back with something an ImageLabel can show.
