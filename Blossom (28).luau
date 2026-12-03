@@ -2,7 +2,7 @@
 --[[
 	Blossom UI Library (single file)
 
-	local Blossom = loadstring(readfile("Blossom.luau"))()      -- executor
+	local Blossom = loadstring(readfile("Blossom.luau"))()      -- executor (loader script only; the library itself does no file/network I/O, see Blossom.FS)
 	local Blossom = require(path.to.Blossom)                    -- Studio
 
 	local Window = Blossom.new({ Title = "Blossom", Script = "blossom.lua", Build = "operation one" })
@@ -39,6 +39,10 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
+-- No file or network access by default. The library never touches the executor workspace or the internet on its own.
+-- A script built on top can opt in per function, e.g. Blossom.FS.readfile = readfile; Blossom.FS.httpget = function(u) return game:HttpGet(u) end
+-- Without them: configs, themes, autoload, icon download and URL logos are off; everything else works.
+local FS = {}
 
 local INTER = "rbxassetid://12187365364"
 local Vec2, Dim2 = Vector2.new, UDim2.new
@@ -50,11 +54,11 @@ local FULL = 99
 -- One folder per script (named after the Script option): <root>/configs, <root>/themes, <root>/stats, <root>/assets.
 local ROOT = "Blossom"
 local function ensureDir(path)
-	if typeof(makefolder) ~= "function" or typeof(isfolder) ~= "function" then return end
+	if typeof(FS.makefolder) ~= "function" or typeof(FS.isfolder) ~= "function" then return end
 	local built = ""
 	for part in string.gmatch(path, "[^/]+") do
 		built = built == "" and part or built .. "/" .. part
-		if not isfolder(built) then pcall(makefolder, built) end
+		if not FS.isfolder(built) then pcall(FS.makefolder, built) end
 	end
 end
 local function configDir() return ROOT .. "/configs" end
@@ -1059,9 +1063,8 @@ local function parseSVG(text)
 end
 
 local function httpGet(url)
-	local ok, body = pcall(function() return game:HttpGet(url) end)
-	if ok and type(body) == "string" then return body end
-	ok, body = pcall(HttpService.GetAsync, HttpService, url)
+	if type(FS.httpget) ~= "function" then return nil end
+	local ok, body = pcall(FS.httpget, url)
 	if ok and type(body) == "string" then return body end
 	return nil
 end
@@ -1069,18 +1072,18 @@ end
 local function iconSource(name)
 	if IconSVG[name] then return IconSVG[name] end
 	local path = assetDir() .. "/icons/" .. name .. ".svg"
-	if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(path) then
-		local ok, text = pcall(readfile, path)
+	if typeof(FS.isfile) == "function" and typeof(FS.readfile) == "function" and FS.isfile(path) then
+		local ok, text = pcall(FS.readfile, path)
 		if ok and type(text) == "string" and string.find(text, "<svg", 1, true) then return text end
 	end
 	for _, base in IconBase do
 		local text = httpGet(base .. name .. ".svg")
 		if text and string.find(text, "<svg", 1, true) then
-			if typeof(writefile) == "function" then
-				if typeof(makefolder) == "function" then
+			if typeof(FS.writefile) == "function" then
+				if typeof(FS.makefolder) == "function" then
 					pcall(ensureDir, assetDir() .. "/icons")
 				end
-				pcall(writefile, path, text)
+				pcall(FS.writefile, path, text)
 			end
 			return text
 		end
@@ -3653,8 +3656,8 @@ end
 
 function Window:ListConfigs()
 	local names = {}
-	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(configDir()) then
-		for _, path in listfiles(configDir()) do
+	if typeof(FS.listfiles) == "function" and typeof(FS.isfolder) == "function" and FS.isfolder(configDir()) then
+		for _, path in FS.listfiles(configDir()) do
 			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
@@ -3676,15 +3679,15 @@ function Window:SearchConfigs(query)
 end
 
 function Window:GetConfigText(name)
-	if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile(configPath(name)) then return readfile(configPath(name)) end
+	if typeof(FS.readfile) == "function" and typeof(FS.isfile) == "function" and FS.isfile(configPath(name)) then return FS.readfile(configPath(name)) end
 	return ConfigMemory[name]
 end
 
 function Window:SaveConfig(name)
 	local json = self:_serialize()
-	if typeof(writefile) == "function" then
+	if typeof(FS.writefile) == "function" then
 		ensureDir(configDir())
-		writefile(configPath(name), json)
+		FS.writefile(configPath(name), json)
 	else
 		ConfigMemory[name] = json
 	end
@@ -3697,8 +3700,8 @@ function Window:LoadConfig(name)
 end
 
 function Window:DeleteConfig(name)
-	if typeof(delfile) == "function" and typeof(isfile) == "function" and isfile(configPath(name)) then
-		delfile(configPath(name))
+	if typeof(FS.delfile) == "function" and typeof(FS.isfile) == "function" and FS.isfile(configPath(name)) then
+		FS.delfile(configPath(name))
 	end
 	ConfigMemory[name] = nil
 end
@@ -3711,8 +3714,8 @@ end
 
 function Window:ListThemes()
 	local names = {}
-	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(themeDir()) then
-		for _, path in listfiles(themeDir()) do
+	if typeof(FS.listfiles) == "function" and typeof(FS.isfolder) == "function" and FS.isfolder(themeDir()) then
+		for _, path in FS.listfiles(themeDir()) do
 			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
@@ -3727,9 +3730,9 @@ function Window:SaveTheme(name)
 	local data = {}
 	for key, color in Current do data[key] = color:ToHex() end
 	local json = HttpService:JSONEncode(data)
-	if typeof(writefile) == "function" then
+	if typeof(FS.writefile) == "function" then
 		ensureDir(themeDir())
-		writefile(themeDir() .. "/" .. name .. ".json", json)
+		FS.writefile(themeDir() .. "/" .. name .. ".json", json)
 	else
 		ThemeMemory[name] = json
 	end
@@ -3794,8 +3797,8 @@ end
 -- apply = false only registers the theme so it shows up in the Theme list.
 function Window:LoadTheme(name, apply)
 	local path, json = themeDir() .. "/" .. name .. ".json", nil
-	if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile(path) then
-		json = readfile(path)
+	if typeof(FS.readfile) == "function" and typeof(FS.isfile) == "function" and FS.isfile(path) then
+		json = FS.readfile(path)
 	else
 		json = ThemeMemory[name]
 	end
@@ -3813,7 +3816,7 @@ end
 
 function Window:DeleteTheme(name)
 	local path = themeDir() .. "/" .. name .. ".json"
-	if typeof(delfile) == "function" and typeof(isfile) == "function" and isfile(path) then delfile(path) end
+	if typeof(FS.delfile) == "function" and typeof(FS.isfile) == "function" and FS.isfile(path) then FS.delfile(path) end
 	ThemeMemory[name] = nil
 	if UserThemes[name] then
 		UserThemes[name], Themes[name] = nil, nil
@@ -3825,20 +3828,20 @@ end
 local AutoloadMemory
 
 local function readAutoload()
-	if typeof(readfile) == "function" and typeof(isfile) == "function" then
-		return isfile(autoloadPath()) and readfile(autoloadPath()) or nil
+	if typeof(FS.readfile) == "function" and typeof(FS.isfile) == "function" then
+		return FS.isfile(autoloadPath()) and FS.readfile(autoloadPath()) or nil
 	end
 	return AutoloadMemory
 end
 
 local function writeAutoload(name)
-	if typeof(writefile) ~= "function" then
+	if typeof(FS.writefile) ~= "function" then
 		AutoloadMemory = name
 	elseif name then
 		ensureDir(ROOT)
-		writefile(autoloadPath(), name)
-	elseif typeof(delfile) == "function" and isfile(autoloadPath()) then
-		delfile(autoloadPath())
+		FS.writefile(autoloadPath(), name)
+	elseif typeof(FS.delfile) == "function" and FS.isfile(autoloadPath()) then
+		FS.delfile(autoloadPath())
 	end
 end
 
@@ -4241,24 +4244,24 @@ local function resolveImage(value, callback)
 	if type(value) ~= "string" or value == "" then return end
 	if string.match(value, "^rbxasset") then callback(value) return end
 	if string.match(value, "^%d+$") then callback("rbxassetid://" .. value) return end
-	local getAsset = getcustomasset or getsynasset
-	if typeof(getAsset) ~= "function" or typeof(isfile) ~= "function" then return end
+	local getAsset = FS.getcustomasset or FS.getsynasset
+	if typeof(getAsset) ~= "function" or typeof(FS.isfile) ~= "function" then return end
 	task.spawn(function()
 		local path
 		if string.match(value, "^https?://") then
 			local file = string.gsub(string.match(value, "([^/]+)$") or "logo.png", "[^%w%.%-_]", "")
 			path = assetDir() .. "/" .. file
-			if not isfile(path) then
-				if typeof(writefile) ~= "function" then return end
+			if not FS.isfile(path) then
+				if typeof(FS.writefile) ~= "function" then return end
 				local body = httpGet(value)
 				if not body or (string.sub(body, 2, 4) ~= "PNG" and string.sub(body, 1, 2) ~= "\255\216") then return end
 				ensureDir(assetDir())
-				pcall(writefile, path, body)
+				pcall(FS.writefile, path, body)
 			end
 		else
 			path = string.find(value, "/", 1, true) and value or assetDir() .. "/" .. value
 		end
-		if not isfile(path) then return end
+		if not FS.isfile(path) then return end
 		local ok, asset = pcall(getAsset, path)
 		if ok and asset then callback(asset) end
 	end)
@@ -4441,7 +4444,7 @@ function Window:_applyLogo(asset)
 	self.SideLogo = image
 end
 
-local Blossom = { Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
+local Blossom = { FS = FS, Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
 
 local LastWindow
 
