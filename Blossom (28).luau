@@ -37,6 +37,7 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 
 local INTER = "rbxassetid://12187365364"
@@ -45,6 +46,21 @@ local Offset = UDim2.fromOffset
 local RGB = Color3.fromRGB
 local floor, round, abs = math.floor, math.round, math.abs
 local FULL = 99
+
+-- One folder per script (named after the Script option): <root>/configs, <root>/themes, <root>/stats, <root>/assets.
+local ROOT = "Blossom"
+local function ensureDir(path)
+	if typeof(makefolder) ~= "function" or typeof(isfolder) ~= "function" then return end
+	local built = ""
+	for part in string.gmatch(path, "[^/]+") do
+		built = built == "" and part or built .. "/" .. part
+		if not isfolder(built) then pcall(makefolder, built) end
+	end
+end
+local function configDir() return ROOT .. "/configs" end
+local function themeDir() return ROOT .. "/themes" end
+local function assetDir() return ROOT .. "/assets" end
+local function autoloadPath() return ROOT .. "/autoload.txt" end
 
 -- Spacing rule: Pad around every surface, Gap between stacked items. Sizes are even so centring stays on whole pixels.
 local Metrics = {
@@ -1052,7 +1068,7 @@ end
 
 local function iconSource(name)
 	if IconSVG[name] then return IconSVG[name] end
-	local path = "Blossom/icons/" .. name .. ".svg"
+	local path = assetDir() .. "/icons/" .. name .. ".svg"
 	if typeof(isfile) == "function" and typeof(readfile) == "function" and isfile(path) then
 		local ok, text = pcall(readfile, path)
 		if ok and type(text) == "string" and string.find(text, "<svg", 1, true) then return text end
@@ -1062,8 +1078,7 @@ local function iconSource(name)
 		if text and string.find(text, "<svg", 1, true) then
 			if typeof(writefile) == "function" then
 				if typeof(makefolder) == "function" then
-					pcall(makefolder, "Blossom")
-					pcall(makefolder, "Blossom/icons")
+					pcall(ensureDir, assetDir() .. "/icons")
 				end
 				pcall(writefile, path, text)
 			end
@@ -2989,15 +3004,85 @@ function Window:_makeDraggable(handle, target, allowed)
 		if not isClick(input) then return end
 		local start, origin = mousePos(), target.Position
 		if allowed and not allowed(start) then return end
+
+		local isMainWindow = target == self.Holder
+		local preview, moved = nil, false
+		local previewSize = target.AbsoluteSize
+
+		if isMainWindow then
+			local topLeft = target.AbsolutePosition - self.Screen.AbsolutePosition
+			preview = new("Frame", {
+				Name = "WindowDragPreview",
+				Position = Offset(round(topLeft.X), round(topLeft.Y)),
+				Size = Offset(previewSize.X, previewSize.Y),
+				Bg = "Accent", BackgroundTransparency = 1,
+				Border = "Accent", Radius = 10,
+				Active = false, ZIndex = 31,
+			}, self.DragScreen)
+
+			-- Keep the preview rounded; only its movement/visibility animation
+			-- is copied from the reference drag implementation.
+			local previewStroke = Instance.new("UIStroke")
+			previewStroke.Name = "DragPreviewStroke"
+			previewStroke.Color = preview.BackgroundColor3
+			previewStroke.Thickness = 1.5
+			previewStroke.Transparency = 1
+			previewStroke.Parent = preview
+
+			TweenService:Create(preview, TweenInfo.new(0.05), {
+				BackgroundTransparency = 0.88
+			}):Play()
+			TweenService:Create(previewStroke, TweenInfo.new(0.05), {
+				Transparency = 0.15
+			}):Play()
+		end
+
 		beginDrag(function(point)
 			local delta = point - start
-			if delta.Magnitude < 1 and not self.Moved[target] then return end
+			if delta.Magnitude < 1 and not moved then return end
+			moved = true
 			self.Moved[target] = true
-			-- Set directly (no spring): the window sticks to the pointer instead of trailing behind it.
-			self.Moving = true
-			snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
-		end, function()
-			self.Moving = false
+
+			if isMainWindow then
+				self.Moving = true -- pauses hover sweep and per-frame column checks while dragging
+				local nextPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
+				local previewPosition = Offset(
+					round(nextPosition.X.Offset - previewSize.X / 2),
+					round(nextPosition.Y.Offset - previewSize.Y / 2)
+				)
+				preview.Position = previewPosition
+			else
+				self.Moving = true
+				snap(target, "Position", self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y))
+			end
+		end, function(point)
+			if isMainWindow then
+				self.Moving = false
+				if moved then
+					local delta = point - start
+					local finalPosition = self:_clamped(target, origin.X.Offset + delta.X, origin.Y.Offset + delta.Y)
+					-- Place the real window immediately when dragging ends.
+					-- Keep the animated preview, but do not tween the GUI itself.
+					target.Position = finalPosition
+				end
+
+				if preview then
+					local stroke = preview:FindFirstChild("DragPreviewStroke")
+					TweenService:Create(preview, TweenInfo.new(0.175), {
+						BackgroundTransparency = 1
+					}):Play()
+					if stroke then
+						TweenService:Create(stroke, TweenInfo.new(0.175), {
+							Transparency = 1
+						}):Play()
+					end
+					task.delay(0.2, function()
+						if preview and preview.Parent then preview:Destroy() end
+					end)
+				end
+			else
+				self.Moving = false
+			end
 		end)
 	end)
 end
@@ -3418,9 +3503,24 @@ function Window:SetVisible(visible)
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
-	-- No open/close animation: the window just appears and disappears.
-	self.ModalButton.Visible = visible
-	self.Holder.Visible = visible
+	local scale, holder = self.OpenScale, self.Holder
+	-- Open/close grows and shrinks the window from its centre with one UIScale (cheap, no per-instance fading).
+	-- The UIScale is removed once the window is at rest so text stays crisp.
+	if visible then
+		self.ModalButton.Visible = true
+		if not holder.Visible then snap(scale, "Scale", 0.1) end
+		scale.Parent = holder
+		holder.Visible = true
+		animate(scale, "Scale", 1, "Settle", { Done = function()
+			if self.Visible then scale.Parent = nil end
+		end })
+	else
+		self.ModalButton.Visible = false
+		scale.Parent = holder
+		animate(scale, "Scale", 0.1, "Smooth", { Done = function()
+			if not self.Visible then holder.Visible = false end
+		end })
+	end
 end
 
 function Window:Toggle()
@@ -3428,7 +3528,7 @@ function Window:Toggle()
 end
 
 local ConfigMemory = {}
-local function configPath(name) return "Blossom/" .. name .. ".json" end
+local function configPath(name) return configDir() .. "/" .. name .. ".json" end
 
 local function jsonKeyLess(a, b)
 	local ua, ub = string.sub(a, 1, 1) == "_", string.sub(b, 1, 1) == "_"
@@ -3568,8 +3668,8 @@ end
 
 function Window:ListConfigs()
 	local names = {}
-	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder("Blossom") then
-		for _, path in listfiles("Blossom") do
+	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(configDir()) then
+		for _, path in listfiles(configDir()) do
 			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
@@ -3598,7 +3698,7 @@ end
 function Window:SaveConfig(name)
 	local json = self:_serialize()
 	if typeof(writefile) == "function" then
-		if typeof(isfolder) == "function" and not isfolder("Blossom") then makefolder("Blossom") end
+		ensureDir(configDir())
 		writefile(configPath(name), json)
 	else
 		ConfigMemory[name] = json
@@ -3618,7 +3718,6 @@ function Window:DeleteConfig(name)
 	ConfigMemory[name] = nil
 end
 
-local THEME_DIR = "Blossom/Themes"
 local ThemeMemory, UserThemes = {}, {}
 
 local function cleanName(text)
@@ -3627,8 +3726,8 @@ end
 
 function Window:ListThemes()
 	local names = {}
-	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(THEME_DIR) then
-		for _, path in listfiles(THEME_DIR) do
+	if typeof(listfiles) == "function" and typeof(isfolder) == "function" and isfolder(themeDir()) then
+		for _, path in listfiles(themeDir()) do
 			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
@@ -3644,11 +3743,8 @@ function Window:SaveTheme(name)
 	for key, color in Current do data[key] = color:ToHex() end
 	local json = HttpService:JSONEncode(data)
 	if typeof(writefile) == "function" then
-		if typeof(isfolder) == "function" then
-			if not isfolder("Blossom") then makefolder("Blossom") end
-			if not isfolder(THEME_DIR) then makefolder(THEME_DIR) end
-		end
-		writefile(THEME_DIR .. "/" .. name .. ".json", json)
+		ensureDir(themeDir())
+		writefile(themeDir() .. "/" .. name .. ".json", json)
 	else
 		ThemeMemory[name] = json
 	end
@@ -3712,7 +3808,7 @@ end
 
 -- apply = false only registers the theme so it shows up in the Theme list.
 function Window:LoadTheme(name, apply)
-	local path, json = THEME_DIR .. "/" .. name .. ".json", nil
+	local path, json = themeDir() .. "/" .. name .. ".json", nil
 	if typeof(readfile) == "function" and typeof(isfile) == "function" and isfile(path) then
 		json = readfile(path)
 	else
@@ -3731,7 +3827,7 @@ function Window:LoadTheme(name, apply)
 end
 
 function Window:DeleteTheme(name)
-	local path = THEME_DIR .. "/" .. name .. ".json"
+	local path = themeDir() .. "/" .. name .. ".json"
 	if typeof(delfile) == "function" and typeof(isfile) == "function" and isfile(path) then delfile(path) end
 	ThemeMemory[name] = nil
 	if UserThemes[name] then
@@ -3741,12 +3837,11 @@ function Window:DeleteTheme(name)
 	end
 end
 
-local AUTOLOAD_PATH = "Blossom/autoload.txt"
 local AutoloadMemory
 
 local function readAutoload()
 	if typeof(readfile) == "function" and typeof(isfile) == "function" then
-		return isfile(AUTOLOAD_PATH) and readfile(AUTOLOAD_PATH) or nil
+		return isfile(autoloadPath()) and readfile(autoloadPath()) or nil
 	end
 	return AutoloadMemory
 end
@@ -3755,10 +3850,10 @@ local function writeAutoload(name)
 	if typeof(writefile) ~= "function" then
 		AutoloadMemory = name
 	elseif name then
-		if typeof(isfolder) == "function" and not isfolder("Blossom") then makefolder("Blossom") end
-		writefile(AUTOLOAD_PATH, name)
-	elseif typeof(delfile) == "function" and isfile(AUTOLOAD_PATH) then
-		delfile(AUTOLOAD_PATH)
+		ensureDir(ROOT)
+		writefile(autoloadPath(), name)
+	elseif typeof(delfile) == "function" and isfile(autoloadPath()) then
+		delfile(autoloadPath())
 	end
 end
 
@@ -3946,9 +4041,13 @@ function Window:BuildSettings(tab)
 	end })
 
 	if saved then
-		task.defer(function()
-			if self:LoadConfig(saved) then self:Notify(('Autoloaded "%s".'):format(saved)) end
-		end)
+		if self.Revealed then
+			task.defer(function()
+				if self:LoadConfig(saved) then self:Notify(('Autoloaded "%s".'):format(saved)) end
+			end)
+		else
+			self.PendingAutoload = saved -- applied once the menu is complete (Window:Finish)
+		end
 	end
 end
 
@@ -4137,13 +4236,165 @@ function Window:Destroy()
 	end
 	if Focus == self then Focus = nil end
 	if ScreenRef == self.Screen then ScreenRef = nil end
+	if self.Splash then self.Splash.Destroy() end
 	self.Screen:Destroy()
+	if self.DragScreen then self.DragScreen:Destroy() end
 	for _, list in { self.Tabs, self.Sections, self.Extras } do
 		for _, object in list do
 			if type(object) == "table" then setmetatable(object, DeadMeta) end
 		end
 	end
 	setmetatable(self, DeadMeta)
+end
+
+local DEFAULT_LOGO_URL = "https://raw.githubusercontent.com/xolylol/Blossom/main/chroma-5226887930251519715.png"
+
+-- Accepts an asset id (number / "123" / "rbxassetid://123"), an http(s) image URL (downloaded once into <root>/assets)
+-- or a file name already in <root>/assets. Calls back with something an ImageLabel can show.
+local function resolveImage(value, callback)
+	if type(value) == "number" then callback("rbxassetid://" .. value) return end
+	if type(value) ~= "string" or value == "" then return end
+	if string.match(value, "^rbxasset") then callback(value) return end
+	if string.match(value, "^%d+$") then callback("rbxassetid://" .. value) return end
+	local getAsset = getcustomasset or getsynasset
+	if typeof(getAsset) ~= "function" or typeof(isfile) ~= "function" then return end
+	task.spawn(function()
+		local path
+		if string.match(value, "^https?://") then
+			local file = string.gsub(string.match(value, "([^/]+)$") or "logo.png", "[^%w%.%-_]", "")
+			path = assetDir() .. "/" .. file
+			if not isfile(path) then
+				if typeof(writefile) ~= "function" then return end
+				local body = httpGet(value)
+				if not body or (string.sub(body, 2, 4) ~= "PNG" and string.sub(body, 1, 2) ~= "\255\216") then return end
+				ensureDir(assetDir())
+				pcall(writefile, path, body)
+			end
+		else
+			path = string.find(value, "/", 1, true) and value or assetDir() .. "/" .. value
+		end
+		if not isfile(path) then return end
+		local ok, asset = pcall(getAsset, path)
+		if ok and asset then callback(asset) end
+	end)
+end
+
+-- Full-screen intro: the script name (with an optional logo next to it) fades in, tinted by the accent colour.
+local function createSplash(win, options)
+	if options.Splash == false then return nil end
+	local Lighting = game:GetService("Lighting")
+	local TextService = game:GetService("TextService")
+	local splash = { Started = os.clock(), MinTime = options.SplashTime or 1.6 }
+	local accent = Current.Accent
+	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.5)
+	local logoSize = options.LogoSize or 72
+	local gui = Instance.new("ScreenGui")
+	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "BlossomSplash", false, true
+	gui.ZIndexBehavior, gui.DisplayOrder = Enum.ZIndexBehavior.Sibling, 10000
+	guiParent(gui)
+	splash.Gui = gui
+
+	local blur = Instance.new("BlurEffect")
+	blur.Name, blur.Size, blur.Parent = "BlossomSplashBlur", 0, Lighting
+	local dim = Instance.new("Frame")
+	dim.BackgroundColor3, dim.BackgroundTransparency, dim.BorderSizePixel = Color3.new(0, 0, 0), 1, 0
+	dim.Size, dim.Parent = UDim2.fromScale(1, 1), gui
+
+	local row = Instance.new("Frame")
+	row.BackgroundTransparency, row.AnchorPoint, row.Position = 1, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+	row.AutomaticSize, row.Size, row.Parent = Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), gui
+	local list = Instance.new("UIListLayout")
+	list.FillDirection, list.VerticalAlignment, list.HorizontalAlignment = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.HorizontalAlignment.Center
+	list.Padding, list.SortOrder, list.Parent = UDim.new(0, 18), Enum.SortOrder.LayoutOrder, row
+
+	-- Logo: plain image, no frame / stroke / rounding around it.
+	local logo = Instance.new("ImageLabel")
+	logo.BackgroundTransparency, logo.BorderSizePixel, logo.ImageTransparency = 1, 0, 1
+	logo.ScaleType, logo.Size, logo.Visible, logo.LayoutOrder = Enum.ScaleType.Fit, UDim2.fromOffset(logoSize, logoSize), false, 1
+	if options.LogoColor then logo.ImageColor3 = options.LogoColor end
+	logo.Parent = row
+	function splash.SetLogo(asset)
+		if not logo.Parent then return end
+		logo.Image, logo.Visible = asset, true
+		TweenService:Create(logo, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
+	end
+
+	local fontSize = options.SplashTextSize or 64
+	local word = Instance.new("Frame")
+	word.BackgroundTransparency, word.AutomaticSize, word.Size, word.LayoutOrder = 1, Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), 2
+	word.Parent = row
+	local wordList = Instance.new("UIListLayout")
+	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder, wordList.Parent = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder, word
+	local letters = {}
+	local text = tostring(options.SplashText or win.Title or "Blossom")
+	for index = 1, #text do
+		local char = string.sub(text, index, index)
+		local bounds = TextService:GetTextSize(char == " " and "i" or char, fontSize, Enum.Font.GothamBold, Vector2.new(1000, 1000))
+		local cell = Instance.new("Frame")
+		cell.BackgroundTransparency, cell.ClipsDescendants, cell.LayoutOrder = 1, false, index
+		cell.Size, cell.Parent = UDim2.fromOffset(bounds.X + 1, bounds.Y), word
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, Enum.Font.GothamBold, fontSize
+		label.TextColor3, label.TextTransparency = Color3.new(1, 1, 1), 1
+		label.Size, label.Position, label.Parent = UDim2.fromScale(1, 1), UDim2.fromOffset(0, 36), cell
+		local gradient = Instance.new("UIGradient")
+		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(accent, dark), 90, label
+		letters[index] = label
+	end
+
+	local intro = TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	TweenService:Create(dim, TweenInfo.new(0.5), { BackgroundTransparency = 0.35 }):Play()
+	TweenService:Create(blur, TweenInfo.new(0.7), { Size = 24 }):Play()
+	for index, label in letters do
+		task.delay(0.15 + index * 0.05, function()
+			if label.Parent then TweenService:Create(label, intro, { Position = UDim2.fromOffset(0, 0), TextTransparency = 0 }):Play() end
+		end)
+	end
+
+	function splash.WaitMin()
+		local left = splash.MinTime - (os.clock() - splash.Started)
+		if left > 0 then task.wait(left) end
+	end
+	function splash.Destroy()
+		if splash.Gone then return end
+		splash.Gone = true
+		pcall(function() gui:Destroy() end)
+		pcall(function() blur:Destroy() end)
+	end
+	function splash.Close()
+		if splash.Gone then return end
+		local outro = TweenInfo.new(0.55, Enum.EasingStyle.Quad)
+		for _, label in letters do TweenService:Create(label, outro, { TextTransparency = 1 }):Play() end
+		TweenService:Create(logo, outro, { ImageTransparency = 1 }):Play()
+		TweenService:Create(dim, outro, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(blur, outro, { Size = 0 }):Play()
+		task.delay(0.6, splash.Destroy)
+	end
+	return splash
+end
+
+-- Call once the whole menu is built: the window (and the autoloaded config) appear complete in one go.
+function Window:Finish()
+	self.Finished = true
+end
+
+function Window:SetLogo(value)
+	resolveImage(value, function(asset) self:_applyLogo(asset) end)
+end
+
+function Window:_applyLogo(asset)
+	self.LogoAsset = asset
+	if self.Splash then self.Splash.SetLogo(asset) end
+	local sidebar = self.Sidebar
+	if not sidebar or not sidebar.Parent then return end
+	if self.SideLogo then self.SideLogo:Destroy() end
+	if self.SideLogoIcon then self.SideLogoIcon.Root.Visible = false end
+	local image = Instance.new("ImageLabel")
+	image.Name, image.BackgroundTransparency, image.BorderSizePixel = "Logo", 1, 0
+	image.Image, image.ScaleType = asset, Enum.ScaleType.Fit
+	image.Position, image.Size = Offset(Metrics.Pad * 2 - 1, 13), Offset(24, 24)
+	image.Parent = sidebar
+	self.SideLogo = image
 end
 
 local Blossom = { Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
@@ -4159,6 +4410,12 @@ function Blossom.new(options)
 		for key, value in Themes[options.Theme] do Current[key] = value end
 	end
 	if options.Font then FontFamily = Fonts[options.Font] or options.Font end
+	do
+		local folder = tostring(options.Folder or options.Script or options.Title or "Blossom")
+		folder = string.gsub(folder, "%.luau?$", "")
+		folder = string.gsub(folder, '[\\/:*?"<>|]', "")
+		ROOT = folder ~= "" and folder or "Blossom"
+	end
 	if options.IconBase then IconBase = type(options.IconBase) == "table" and options.IconBase or { options.IconBase } end
 	if options.IconStroke then IconStroke = options.IconStroke end
 	local minSize = options.MinSize or Vec2(Metrics.MinWindowW, Metrics.MinWindowH)
@@ -4194,6 +4451,11 @@ function Blossom.new(options)
 	local screen = new("ScreenGui", { Name = "Blossom", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
 	guiParent(screen)
 	win.Screen = screen
+	-- The drag outline lives in its own tiny ScreenGui. Moving anything inside the main ScreenGui makes Roblox
+	-- rebuild the geometry of the whole window (thousands of icon frames), which is what tanked FPS while dragging.
+	local dragScreen = new("ScreenGui", { Name = "BlossomDrag", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 101 })
+	guiParent(dragScreen)
+	win.DragScreen = dragScreen
 	ScreenRef = screen
 
 	local holder = new("Frame", {
@@ -4201,6 +4463,7 @@ function Blossom.new(options)
 	}, screen)
 	win.Holder = holder
 	win:_registerScale(holder)
+	win.OpenScale = Instance.new("UIScale")
 	local root = new("Frame", { Bg = "Background", Active = true, Size = Dim2(1, 0, 1, 0), Radius = Metrics.WindowRadius, Border = "Outline" }, holder)
 	addShadow(root, "Large")
 	win.Root = root
@@ -4210,7 +4473,7 @@ function Blossom.new(options)
 
 	local sidebar = new("Frame", { Size = Dim2(0, Metrics.SidebarW, 1, 0) }, root)
 	win.Sidebar = sidebar
-	makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = Offset(Metrics.Pad * 2, 15) })
+	win.SideLogoIcon = makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = Offset(Metrics.Pad * 2, 15) })
 	label(sidebar, { Text = win.Title, TextSize = 16, Weight = Enum.FontWeight.Bold, X = 51, Y = 11, RowH = 28, W = 85 })
 	win.Indicator = new("Frame", { Bg = "Inline", Size = Offset(Metrics.TabW - 2, Metrics.TabH - 2), Radius = Metrics.PillRadius, Border = "Outline", Visible = false }, sidebar)
 	local searchButton = new("TextButton", {
@@ -4347,11 +4610,33 @@ function Blossom.new(options)
 
 	holder.Visible, win.Visible = false, false
 	win.Watermark.Visible, win.Hotkeys.Visible = false, false
+
+	-- Splash + logo (options.Logo: asset id, image URL or file in <root>/assets; false = no logo).
+	win.Splash = createSplash(win, options)
+	local logoValue = options.Logo
+	if logoValue == nil then logoValue = DEFAULT_LOGO_URL end
+	if logoValue then win:SetLogo(logoValue) end
+
 	task.defer(function()
-		if win.Screen.Parent == nil then return end
+		-- Hold the window back until every icon is drawn and, with WaitForFinish, until Window:Finish() was called,
+		-- so it appears complete in one go instead of half now and half later.
+		local started = os.clock()
+		local limit = options.LoadTimeout or (options.WaitForFinish and 60 or 30)
+		repeat task.wait() until (next(IconPending) == nil and (not options.WaitForFinish or win.Finished)) or os.clock() - started > limit
+		task.wait()
+		if win.Destroyed or win.Screen.Parent == nil then return end
+		if win.Splash then win.Splash.WaitMin() end
+		if win.Destroyed or win.Screen.Parent == nil then return end
 		win:SetVisible(true)
 		win.OverlayReady = true
+		win.Revealed = true
 		for _, frame in { win.Watermark, win.Hotkeys } do win:_fadeOverlay(frame, win.OverlayWanted[frame] ~= false) end
+		if win.Splash then win.Splash.Close() end
+		local pending = win.PendingAutoload
+		if pending then
+			win.PendingAutoload = nil
+			if win:LoadConfig(pending) then win:Notify(('Autoloaded "%s".'):format(pending)) end
+		end
 	end)
 
 	return win
