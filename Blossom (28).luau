@@ -869,6 +869,7 @@ local IconSVG = {
 	["blossom-resize"] = '<path d="M21 15l-6 6"/><path d="M21 8L8 21"/>',
 }
 local IconGeometry, IconPending, IconText, IconFailed = {}, {}, {}, {}
+local IconStarted, IconFinished = 0, 0
 
 -- Flattens one SVG path string into polylines ({ x1, y1, x2, y2, ... }) on the 24 unit grid.
 local function pathPolylines(d, out)
@@ -1130,6 +1131,7 @@ local function loadIcon(name, callback)
 	local waiting = IconPending[name]
 	if waiting then table.insert(waiting, callback) return end
 	IconPending[name] = { callback }
+	IconStarted += 1
 	task.spawn(function()
 		local text = string.match(name, "^[%w%-_]+$") and iconSource(name)
 		local polylines = text and parseSVG(text) or {}
@@ -1142,6 +1144,7 @@ local function loadIcon(name, callback)
 		end
 		local list = IconPending[name]
 		IconPending[name] = nil
+		IconFinished += 1
 		for _, fn in list do fn(polylines) end
 	end)
 end
@@ -3988,6 +3991,7 @@ function Window:BuildSettings(tab)
 
 	local theming = tab:Section({ Name = "Theming", Icon = "cube", Side = 2 })
 	for _, name in self:ListThemes() do self:LoadTheme(name, false) end
+	self.ThemesReady = true
 	local themeDropdown = theming:Dropdown({ Name = "Theme", Options = ThemeOrder, Default = self.ThemeName, MaxRows = 11, NoSave = true, Callback = function(value) self:ApplyTheme(value) end })
 	theming:Dropdown({ Name = "Casing", Options = Casings, Default = Casing, NoSave = true, Callback = function(value) self:SetCasing(value) end })
 	theming:Divider()
@@ -4312,21 +4316,31 @@ local function resolveImage(value, callback)
 	end)
 end
 
--- Full-screen intro (text only): blur + dim, then every letter plays the same animation one after another
--- (rises from below, grows to full size and fades in), an accent line draws under the word, then everything fades out.
+-- Full-screen intro (text only): blur + dim, glow under the word, every letter plays the same animation one after
+-- another, an accent line draws under the word, a caption sits above and a progress bar (tied to the real loading
+-- flags) sits below. When loading is done the word grows a little and everything dissolves.
 local function createSplash(win, options)
 	if options.Splash == false then return nil end
 	local Lighting = game:GetService("Lighting")
 	local TextService = game:GetService("TextService")
-	local splash = { Started = os.clock(), IntroDone = false }
-	local hold = options.SplashHold or 1
+	local splash = { Started = os.clock(), IntroDone = false, Ready = false, BarFull = false }
+	local hold = options.SplashHold or 0.6
 	local scale = options.SplashScale or 3
 	local accent = Current.Accent
 	local light = accent:Lerp(Color3.new(1, 1, 1), 0.3)
 	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.4)
+	local soft = accent:Lerp(Color3.new(1, 1, 1), 0.6)
 	local text = tostring(options.SplashText or win.Title or "Blossom")
 	local FONT, CELL_H, STAGGER = Enum.Font.GothamBold, 100, 0.07
 	local ease = Enum.EasingStyle.Quint
+
+	-- SplashCaption = "text" overrides the line above the word, false removes it
+	local captionText = options.SplashCaption
+	if captionText == nil then
+		local player = Players.LocalPlayer
+		captionText = "welcome back, " .. (player and player.DisplayName or "player")
+	end
+	if captionText == false or captionText == "" then captionText = nil end
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "BlossomSplash", false, true
@@ -4337,7 +4351,7 @@ local function createSplash(win, options)
 	local blur = Instance.new("BlurEffect")
 	blur.Name, blur.Size, blur.Parent = "BlossomSplashBlur", 0, Lighting
 	local dim = Instance.new("Frame")
-	dim.BackgroundColor3, dim.BackgroundTransparency, dim.BorderSizePixel = Color3.new(0, 0, 0), 1, 0
+	dim.BackgroundColor3, dim.BackgroundTransparency, dim.BorderSizePixel, dim.ZIndex = Color3.new(0, 0, 0), 1, 0, -2
 	dim.Size, dim.Parent = UDim2.fromScale(1, 1), gui
 
 	-- widths are measured up front, so the word has a fixed size and every slot is known before the first frame
@@ -4349,9 +4363,27 @@ local function createSplash(win, options)
 		total += widths[index]
 	end
 
+	-- soft pulsing glow under the word: stacked ellipses, transparency breathes between 0.8 and 0.9
+	local glow = {}
+	local glowW, glowH = total + 200, math.floor(scale * 60) + 80
+	for k = 1, 5 do
+		local layer = Instance.new("Frame")
+		local shrink = 1 - (k - 1) * 0.16
+		layer.AnchorPoint, layer.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+		layer.Size = UDim2.fromOffset(glowW * shrink, glowH * shrink)
+		layer.BackgroundColor3, layer.BackgroundTransparency, layer.BorderSizePixel, layer.ZIndex = accent, 1, 0, -1
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = layer
+		layer.Parent = gui
+		glow[k] = layer
+	end
+
 	local word = Instance.new("Frame")
 	word.BackgroundTransparency, word.AnchorPoint, word.Position = 1, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
 	word.Size, word.Parent = UDim2.fromOffset(total, CELL_H), gui
+	local wordScale = Instance.new("UIScale")
+	wordScale.Scale, wordScale.Parent = 1, word
 	local wordList = Instance.new("UIListLayout")
 	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder
 	wordList.Parent = word
@@ -4361,7 +4393,7 @@ local function createSplash(win, options)
 		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(light, dark), 88, label
 	end
 
-	local letters, cells, scales = {}, {}, {}
+	local letters, scales = {}, {}
 	for index = 1, #text do
 		local char = string.sub(text, index, index)
 		local cell = Instance.new("Frame")
@@ -4373,7 +4405,7 @@ local function createSplash(win, options)
 		local uiScale = Instance.new("UIScale")
 		uiScale.Scale, uiScale.Parent = scale * 1.15, label
 		paint(label)
-		letters[index], cells[index], scales[index] = label, cell, uiScale
+		letters[index], scales[index] = label, uiScale
 	end
 
 	-- accent line under the word: draws out from the middle and fades at both ends
@@ -4385,6 +4417,90 @@ local function createSplash(win, options)
 	lineGradient.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) })
 	lineGradient.Parent = line
 
+	-- small caption above the word
+	local caption
+	if captionText then
+		caption = Instance.new("TextLabel")
+		caption.BackgroundTransparency, caption.Text, caption.Font, caption.TextSize = 1, captionText, Enum.Font.Gotham, 18
+		caption.TextColor3, caption.TextTransparency, caption.AnchorPoint = soft, 1, Vector2.new(0.5, 0.5)
+		caption.Position, caption.Size = UDim2.new(0.5, 0, 0.5, -math.floor(scale * 34)), UDim2.fromOffset(600, 24)
+		caption.Parent = gui
+	end
+
+	-- progress bar + status + percent in one CanvasGroup, so it fades as a whole
+	local barW = math.clamp(total, 260, 520)
+	local holder = Instance.new("CanvasGroup")
+	holder.BackgroundTransparency, holder.GroupTransparency, holder.AnchorPoint = 1, 1, Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.new(0.5, 0, 0.5, math.floor(scale * 36) + 46)
+	holder.Size, holder.Parent = UDim2.fromOffset(barW, 40), gui
+
+	local track = Instance.new("Frame")
+	track.BackgroundColor3, track.BackgroundTransparency, track.BorderSizePixel = Color3.new(1, 1, 1), 0.88, 0
+	track.Size, track.Parent = UDim2.new(1, 0, 0, 3), holder
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(0.5, 0)
+	trackCorner.Parent = track
+
+	local fill = Instance.new("Frame")
+	fill.BackgroundColor3, fill.BorderSizePixel, fill.Size, fill.Parent = Color3.new(1, 1, 1), 0, UDim2.fromScale(0, 1), track
+	local fillCorner = Instance.new("UICorner")
+	fillCorner.CornerRadius = UDim.new(0.5, 0)
+	fillCorner.Parent = fill
+	local fillGradient = Instance.new("UIGradient")
+	fillGradient.Color = ColorSequence.new(accent, light)
+	fillGradient.Parent = fill
+
+	local function barText(align, position, size)
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency, label.Font, label.TextSize, label.TextColor3 = 1, Enum.Font.Gotham, 13, soft
+		label.TextXAlignment, label.TextYAlignment, label.Text = align, Enum.TextYAlignment.Center, ""
+		label.Position, label.Size, label.Parent = position, size, holder
+		return label
+	end
+	local statusLabel = barText(Enum.TextXAlignment.Left, UDim2.fromOffset(0, 10), UDim2.new(1, -60, 0, 18))
+	local percentLabel = barText(Enum.TextXAlignment.Right, UDim2.new(1, -60, 0, 10), UDim2.fromOffset(60, 18))
+
+	-- the bar follows the real loading flags and never goes backwards
+	local displayed, reached, glowAmount, glowGoal = 0, 0, 0, 0
+
+	local function statusFor(p)
+		if p < 0.55 then
+			return IconStarted > 0 and string.format("loading icons (%d/%d)", IconFinished, IconStarted) or "loading icons"
+		elseif p < 0.70 then
+			return "loading themes"
+		elseif p < 0.90 then
+			local name = win.AutoloadName or win.PendingAutoload
+			return (type(name) == "string" and name ~= "") and ("autoloading config: " .. name) or "loading config"
+		elseif p < 0.995 then
+			return "finishing up"
+		end
+		return "ready"
+	end
+
+	splash.Connection = RunService.RenderStepped:Connect(function(dt)
+		if splash.Gone then return end
+		local icons = win.IconsReady and 1 or (IconStarted > 0 and math.min(IconFinished / IconStarted, 0.98) or 0)
+		local target = icons * 0.55
+			+ ((win.ThemesReady or win.IconsReady) and 0.15 or 0)
+			+ (win.ConfigReady and 0.2 or 0)
+			+ (splash.Ready and 0.1 or 0)
+		reached = math.max(reached, target)
+		displayed += (reached - displayed) * (1 - math.exp(-4 * dt))
+		if splash.Ready and displayed > 0.995 then
+			displayed = 1
+			splash.BarFull = true
+		end
+		fill.Size = UDim2.fromScale(displayed, 1)
+		percentLabel.Text = math.floor(displayed * 100 + 0.5) .. "%"
+		local status = statusFor(displayed)
+		if statusLabel.Text ~= status then statusLabel.Text = status end
+
+		glowAmount += (glowGoal - glowAmount) * (1 - math.exp(-3 * dt))
+		local pulse = 0.85 + 0.05 * math.sin((os.clock() - splash.Started) * 2.2)
+		local alpha = 1 - (1 - pulse) * 0.4 * glowAmount
+		for _, layer in glow do layer.BackgroundTransparency = alpha end
+	end)
+
 	task.spawn(function()
 		TweenService:Create(blur, TweenInfo.new(1, ease), { Size = 30 }):Play()
 		local fade = TweenService:Create(dim, TweenInfo.new(0.5, ease), { BackgroundTransparency = 0.5 })
@@ -4393,16 +4509,27 @@ local function createSplash(win, options)
 		task.wait(0.15)
 		if splash.Gone then return end
 
+		glowGoal = 1
 		-- every letter plays the same animation, just delayed
 		for index = 1, #letters do
 			task.delay((index - 1) * STAGGER, function()
-				if splash.Gone then return end
+				if splash.Gone or splash.Closing then return end
 				local info = TweenInfo.new(0.7, ease)
 				TweenService:Create(letters[index], info, { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
 				TweenService:Create(scales[index], info, { Scale = scale }):Play()
 			end)
 		end
 		TweenService:Create(line, TweenInfo.new(0.9, ease), { Size = UDim2.fromOffset(total, 2), BackgroundTransparency = 0.15 }):Play()
+		if caption then
+			task.delay(0.5, function()
+				if splash.Gone or splash.Closing then return end
+				TweenService:Create(caption, TweenInfo.new(0.8, ease), { TextTransparency = 0 }):Play()
+			end)
+		end
+		task.delay(0.8, function()
+			if splash.Gone or splash.Closing then return end
+			TweenService:Create(holder, TweenInfo.new(0.8, ease), { GroupTransparency = 0 }):Play()
+		end)
 		task.wait(0.7 + (#letters - 1) * STAGGER + hold)
 		splash.IntroDone = true
 	end)
@@ -4411,17 +4538,29 @@ local function createSplash(win, options)
 	function splash.WaitMin()
 		while not splash.IntroDone and not splash.Gone do task.wait() end
 	end
+	-- intro played AND bar at 100%, then a short pause on the full bar
+	function splash.WaitDone()
+		while not splash.Gone and not (splash.IntroDone and splash.BarFull) do task.wait() end
+		if not splash.Gone then task.wait(0.25) end
+	end
 	function splash.Destroy()
 		if splash.Gone then return end
 		splash.Gone = true
+		if splash.Connection then splash.Connection:Disconnect() end
 		pcall(function() gui:Destroy() end)
 		pcall(function() blur:Destroy() end)
 	end
+	-- simple finish: the word grows a little and everything dissolves, blur fades out
 	function splash.Close()
-		if splash.Gone then return end
+		if splash.Gone or splash.Closing then return end
+		splash.Closing = true
+		glowGoal = 0
 		local outro = TweenInfo.new(0.9, ease)
+		TweenService:Create(wordScale, outro, { Scale = 1.1 }):Play()
 		for index = 1, #letters do TweenService:Create(letters[index], outro, { TextTransparency = 1 }):Play() end
 		TweenService:Create(line, outro, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(holder, outro, { GroupTransparency = 1 }):Play()
+		if caption then TweenService:Create(caption, outro, { TextTransparency = 1 }):Play() end
 		TweenService:Create(dim, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(blur, outro, { Size = 0 }):Play()
 		task.delay(0.95, splash.Destroy)
@@ -4684,18 +4823,30 @@ function Blossom.new(options)
 		repeat task.wait() until (next(IconPending) == nil and (not options.WaitForFinish or win.Finished)) or os.clock() - started > limit
 		task.wait()
 		if win.Destroyed or win.Screen.Parent == nil then return end
-		if win.Splash then win.Splash.WaitMin() end
+
+		win.IconsReady, win.ThemesReady = true, true
+
+		-- autoload is applied while the splash is still on screen
+		local pending, autoloaded = win.PendingAutoload, nil
+		if pending then
+			win.AutoloadName, win.PendingAutoload = pending, nil
+			local ok, result = pcall(win.LoadConfig, win, pending)
+			autoloaded = ok and result
+		end
+		win.ConfigReady = true
+
+		if win.Splash then
+			win.Splash.Ready = true
+			win.Splash.WaitDone()
+		end
 		if win.Destroyed or win.Screen.Parent == nil then return end
+
 		win:SetVisible(true)
 		win.OverlayReady = true
 		win.Revealed = true
 		for _, frame in { win.Watermark, win.Hotkeys } do win:_fadeOverlay(frame, win.OverlayWanted[frame] ~= false) end
 		if win.Splash then win.Splash.Close() end
-		local pending = win.PendingAutoload
-		if pending then
-			win.PendingAutoload = nil
-			if win:LoadConfig(pending) then win:Notify(('Autoloaded "%s".'):format(pending)) end
-		end
+		if pending and autoloaded then win:Notify(('Autoloaded "%s".'):format(pending)) end
 	end)
 
 	return win
