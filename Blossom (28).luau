@@ -4312,8 +4312,8 @@ local function resolveImage(value, callback)
 	end)
 end
 
--- Full-screen intro (Fatality loader style, text only): blur + dim, the first letter drops in big, shrinks and slides into
--- its slot, the other letters rise in one after another, an accent line draws under the word, then everything fades out.
+-- Full-screen intro (text only): blur + dim, then every letter plays the same animation one after another
+-- (rises from below, grows to full size and fades in), an accent line draws under the word, then everything fades out.
 local function createSplash(win, options)
 	if options.Splash == false then return nil end
 	local Lighting = game:GetService("Lighting")
@@ -4345,7 +4345,7 @@ local function createSplash(win, options)
 	for index = 1, #text do
 		local char = string.sub(text, index, index)
 		local bounds = TextService:GetTextSize(char == " " and "i" or char, 50, FONT, Vector2.new(1000, 1000))
-		widths[index] = math.ceil((bounds.X + 7) * scale)
+		widths[index] = math.ceil((bounds.X + 3) * scale)
 		total += widths[index]
 	end
 
@@ -4361,7 +4361,7 @@ local function createSplash(win, options)
 		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(light, dark), 88, label
 	end
 
-	local letters, cells = {}, {}
+	local letters, cells, scales = {}, {}, {}
 	for index = 1, #text do
 		local char = string.sub(text, index, index)
 		local cell = Instance.new("Frame")
@@ -4369,11 +4369,11 @@ local function createSplash(win, options)
 		local label = Instance.new("TextLabel")
 		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, FONT, 50
 		label.TextColor3, label.TextTransparency, label.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
-		label.Size, label.Position, label.Parent = UDim2.fromOffset(widths[index] / scale + 60, 50), UDim2.new(0.5, 0, 0.5, 70), cell
+		label.Size, label.Position, label.Parent = UDim2.fromOffset(widths[index] / scale + 60, 50), UDim2.new(0.5, 0, 0.5, 18), cell
 		local uiScale = Instance.new("UIScale")
-		uiScale.Scale, uiScale.Parent = scale, label
+		uiScale.Scale, uiScale.Parent = scale * 1.15, label
 		paint(label)
-		letters[index], cells[index] = label, cell
+		letters[index], cells[index], scales[index] = label, cell, uiScale
 	end
 
 	-- accent line under the word: draws out from the middle and fades at both ends
@@ -4385,58 +4385,25 @@ local function createSplash(win, options)
 	lineGradient.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) })
 	lineGradient.Parent = line
 
-	-- the first letter is a separate big label that flies to its slot (like the Fatality loader)
-	local first = Instance.new("TextLabel")
-	first.BackgroundTransparency, first.Text, first.Font, first.TextSize = 1, string.sub(text, 1, 1), FONT, 50
-	first.TextColor3, first.TextTransparency, first.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
-	first.Size, first.Position, first.Parent = UDim2.fromOffset(200, 50), UDim2.fromScale(0.5, 0.5), gui
-	local firstScale = Instance.new("UIScale")
-	firstScale.Scale, firstScale.Parent = scale * 4, first
-	paint(first)
-
-	local follow
-	local function cellCenter()
-		local cell = cells[1]
-		return cell.AbsolutePosition + cell.AbsoluteSize / 2
-	end
-
 	task.spawn(function()
 		TweenService:Create(blur, TweenInfo.new(1, ease), { Size = 30 }):Play()
 		local fade = TweenService:Create(dim, TweenInfo.new(0.5, ease), { BackgroundTransparency = 0.5 })
 		fade:Play()
 		fade.Completed:Wait()
-		task.wait(0.35)
+		task.wait(0.15)
 		if splash.Gone then return end
 
-		-- wait until the word is laid out, then fly the first letter to its real slot
-		local waited = 0
-		while cells[1].AbsoluteSize.X <= 0 and waited < 2 and not splash.Gone do waited += task.wait() end
-		if splash.Gone then return end
-
-		TweenService:Create(first, TweenInfo.new(0.5, ease), { TextTransparency = 0 }):Play()
-		TweenService:Create(firstScale, TweenInfo.new(0.55, ease), { Scale = scale }):Play()
-		task.wait(0.5)
-		if splash.Gone then return end
-
-		local target = cellCenter()
-		TweenService:Create(first, TweenInfo.new(0.45, ease), { Position = UDim2.fromOffset(target.X, target.Y) }):Play()
-		task.wait(0.45)
-		if splash.Gone then return end
-		follow = RunService.Heartbeat:Connect(function()
-			if cells[1].Parent then
-				local center = cellCenter()
-				first.Position = UDim2.fromOffset(center.X, center.Y)
-			end
-		end)
-
-		for index = 2, #letters do
-			task.delay((index - 2) * STAGGER, function()
+		-- every letter plays the same animation, just delayed
+		for index = 1, #letters do
+			task.delay((index - 1) * STAGGER, function()
 				if splash.Gone then return end
-				TweenService:Create(letters[index], TweenInfo.new(0.7, ease), { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
+				local info = TweenInfo.new(0.7, ease)
+				TweenService:Create(letters[index], info, { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
+				TweenService:Create(scales[index], info, { Scale = scale }):Play()
 			end)
 		end
 		TweenService:Create(line, TweenInfo.new(0.9, ease), { Size = UDim2.fromOffset(total, 2), BackgroundTransparency = 0.15 }):Play()
-		task.wait(0.7 + math.max(#letters - 2, 0) * STAGGER + hold)
+		task.wait(0.7 + (#letters - 1) * STAGGER + hold)
 		splash.IntroDone = true
 	end)
 
@@ -4447,15 +4414,13 @@ local function createSplash(win, options)
 	function splash.Destroy()
 		if splash.Gone then return end
 		splash.Gone = true
-		if follow then follow:Disconnect() end
 		pcall(function() gui:Destroy() end)
 		pcall(function() blur:Destroy() end)
 	end
 	function splash.Close()
 		if splash.Gone then return end
 		local outro = TweenInfo.new(0.9, ease)
-		TweenService:Create(first, outro, { TextTransparency = 1 }):Play()
-		for index = 2, #letters do TweenService:Create(letters[index], outro, { TextTransparency = 1 }):Play() end
+		for index = 1, #letters do TweenService:Create(letters[index], outro, { TextTransparency = 1 }):Play() end
 		TweenService:Create(line, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(dim, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(blur, outro, { Size = 0 }):Play()
@@ -4484,7 +4449,7 @@ function Window:_applyLogo(asset)
 	image.Name, image.BackgroundTransparency, image.BorderSizePixel = "Logo", 1, 0
 	image.Image, image.ScaleType = asset, Enum.ScaleType.Fit
 	image.ImageTransparency = 1
-	image.Position, image.Size = Offset(Metrics.Pad * 2 - 4, 10), Offset(30, 30)
+	image.Position, image.Size = Offset(12, 8), Offset(36, 36)
 	image.Parent = sidebar
 	TweenService:Create(image, TweenInfo.new(0.45, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
 	self.SideLogo = image
@@ -4566,8 +4531,9 @@ function Blossom.new(options)
 
 	local sidebar = new("Frame", { Size = Dim2(0, Metrics.SidebarW, 1, 0) }, root)
 	win.Sidebar = sidebar
-	win.SideLogoIcon = makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = Offset(Metrics.Pad * 2, 15) })
-	label(sidebar, { Text = win.Title, TextSize = 16, Weight = Enum.FontWeight.Bold, X = 51, Y = 11, RowH = 28, W = 85 })
+	-- Corner brand: logo (36px) and title (18px) sit on the same centre line, 26px from the top.
+	win.SideLogoIcon = makeIcon(sidebar, "logo", 28, "Accent", "Background", { Position = Offset(16, 12) })
+	label(sidebar, { Text = win.Title, TextSize = 18, Weight = Enum.FontWeight.Bold, X = 56, Y = 12, RowH = 28, W = 78 })
 	win.Indicator = new("Frame", { Bg = "Inline", Size = Offset(Metrics.TabW - 2, Metrics.TabH - 2), Radius = Metrics.PillRadius, Border = "Outline", Visible = false }, sidebar)
 	local searchButton = new("TextButton", {
 		Position = Dim2(0, Metrics.Pad + 1, 1, -(Metrics.Pad + Metrics.SearchH) + 1), Size = Offset(Metrics.TabW - 2, Metrics.SearchH - 2), Radius = Metrics.PillRadius, Border = "Outline", BackgroundTransparency = 0,
