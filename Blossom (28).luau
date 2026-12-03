@@ -3503,24 +3503,9 @@ function Window:SetVisible(visible)
 	if self.Visible == visible then return end
 	self.Visible = visible
 	self:CloseFloating()
-	local scale, holder = self.OpenScale, self.Holder
-	-- Open/close grows and shrinks the window from its centre with one UIScale (cheap, no per-instance fading).
-	-- The UIScale is removed once the window is at rest so text stays crisp.
-	if visible then
-		self.ModalButton.Visible = true
-		if not holder.Visible then snap(scale, "Scale", 0.1) end
-		scale.Parent = holder
-		holder.Visible = true
-		animate(scale, "Scale", 1, "Settle", { Done = function()
-			if self.Visible then scale.Parent = nil end
-		end })
-	else
-		self.ModalButton.Visible = false
-		scale.Parent = holder
-		animate(scale, "Scale", 0.1, "Smooth", { Done = function()
-			if not self.Visible then holder.Visible = false end
-		end })
-	end
+	-- No open/close animation: the window appears and disappears instantly.
+	self.ModalButton.Visible = visible
+	self.Holder.Visible = visible
 end
 
 function Window:Toggle()
@@ -4279,18 +4264,24 @@ local function resolveImage(value, callback)
 	end)
 end
 
--- Full-screen intro: the script name (with an optional logo next to it) fades in, tinted by the accent colour.
+-- Full-screen intro (Fatality loader style): blur + dim, the first letter drops in big, shrinks to the centre and
+-- slides into place, the other letters rise in one after another, then everything fades out. Tinted by the accent colour.
 local function createSplash(win, options)
 	if options.Splash == false then return nil end
 	local Lighting = game:GetService("Lighting")
 	local TextService = game:GetService("TextService")
-	local splash = { Started = os.clock(), MinTime = options.SplashTime or 1.6 }
+	local splash = { Started = os.clock(), IntroDone = false }
+	local hold = options.SplashHold or 1.2
+	local scale = options.SplashScale or 3
 	local accent = Current.Accent
 	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.5)
 	local logoSize = options.LogoSize or 72
+	local wantLogo = options.Logo ~= false
+	local text = tostring(options.SplashText or win.Title or "Blossom")
+
 	local gui = Instance.new("ScreenGui")
 	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "BlossomSplash", false, true
-	gui.ZIndexBehavior, gui.DisplayOrder = Enum.ZIndexBehavior.Sibling, 10000
+	gui.ZIndexBehavior, gui.DisplayOrder = Enum.ZIndexBehavior.Global, 10000
 	guiParent(gui)
 	splash.Gui = gui
 
@@ -4305,70 +4296,123 @@ local function createSplash(win, options)
 	row.AutomaticSize, row.Size, row.Parent = Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), gui
 	local list = Instance.new("UIListLayout")
 	list.FillDirection, list.VerticalAlignment, list.HorizontalAlignment = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.HorizontalAlignment.Center
-	list.Padding, list.SortOrder, list.Parent = UDim.new(0, 18), Enum.SortOrder.LayoutOrder, row
+	list.Padding, list.SortOrder, list.Parent = UDim.new(0, scale * 5), Enum.SortOrder.LayoutOrder, row
 
 	-- Logo: plain image, no frame / stroke / rounding around it.
 	local logo = Instance.new("ImageLabel")
 	logo.BackgroundTransparency, logo.BorderSizePixel, logo.ImageTransparency = 1, 0, 1
-	logo.ScaleType, logo.Size, logo.Visible, logo.LayoutOrder = Enum.ScaleType.Fit, UDim2.fromOffset(logoSize, logoSize), false, 1
+	logo.ScaleType, logo.Size, logo.LayoutOrder = Enum.ScaleType.Fit, UDim2.fromOffset(logoSize, logoSize), 0
+	logo.Visible = wantLogo
 	if options.LogoColor then logo.ImageColor3 = options.LogoColor end
 	logo.Parent = row
+	local logoReady, logoShown = false, false
+	local function showLogo()
+		if logoReady and splash.LogoCanShow and not logoShown and logo.Parent then
+			logoShown = true
+			TweenService:Create(logo, TweenInfo.new(0.65, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
+		end
+	end
 	function splash.SetLogo(asset)
 		if not logo.Parent then return end
-		logo.Image, logo.Visible = asset, true
-		TweenService:Create(logo, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
+		logo.Image, logoReady = asset, true
+		showLogo()
 	end
 
-	local fontSize = options.SplashTextSize or 64
 	local word = Instance.new("Frame")
-	word.BackgroundTransparency, word.AutomaticSize, word.Size, word.LayoutOrder = 1, Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), 2
+	word.BackgroundTransparency, word.AutomaticSize, word.Size, word.LayoutOrder = 1, Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), 1
 	word.Parent = row
 	local wordList = Instance.new("UIListLayout")
-	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder, wordList.Parent = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder, word
-	local letters = {}
-	local text = tostring(options.SplashText or win.Title or "Blossom")
+	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder, wordList.Padding = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder, UDim.new(0, scale * 5)
+	wordList.Parent = word
+
+	local function gradientFor(label)
+		local gradient = Instance.new("UIGradient")
+		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(accent, dark), 88, label
+	end
+	local letters, cells = {}, {}
 	for index = 1, #text do
 		local char = string.sub(text, index, index)
-		local bounds = TextService:GetTextSize(char == " " and "i" or char, fontSize, Enum.Font.GothamBold, Vector2.new(1000, 1000))
+		local bounds = TextService:GetTextSize(char == " " and "i" or char, 50, Enum.Font.GothamBold, Vector2.new(1000, 1000))
 		local cell = Instance.new("Frame")
-		cell.BackgroundTransparency, cell.ClipsDescendants, cell.LayoutOrder = 1, false, index
-		cell.Size, cell.Parent = UDim2.fromOffset(bounds.X + 1, bounds.Y), word
+		cell.BackgroundTransparency, cell.LayoutOrder = 1, index
+		cell.Size, cell.Parent = UDim2.fromOffset((bounds.X + 4) * scale, 100), word
 		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, Enum.Font.GothamBold, fontSize
-		label.TextColor3, label.TextTransparency = Color3.new(1, 1, 1), 1
-		label.Size, label.Position, label.Parent = UDim2.fromScale(1, 1), UDim2.fromOffset(0, 36), cell
-		local gradient = Instance.new("UIGradient")
-		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(accent, dark), 90, label
-		letters[index] = label
+		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, Enum.Font.GothamBold, 50
+		label.TextColor3, label.TextTransparency, label.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
+		label.Size, label.Position, label.Parent = UDim2.fromOffset(bounds.X + 100, 50), UDim2.new(0.5, 0, 0.5, 200), cell
+		local uiScale = Instance.new("UIScale")
+		uiScale.Scale, uiScale.Parent = scale, label
+		gradientFor(label)
+		letters[index], cells[index] = label, cell
 	end
 
-	local intro = TweenInfo.new(0.6, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	TweenService:Create(dim, TweenInfo.new(0.5), { BackgroundTransparency = 0.35 }):Play()
-	TweenService:Create(blur, TweenInfo.new(0.7), { Size = 24 }):Play()
-	for index, label in letters do
-		task.delay(0.15 + index * 0.05, function()
-			if label.Parent then TweenService:Create(label, intro, { Position = UDim2.fromOffset(0, 0), TextTransparency = 0 }):Play() end
-		end)
+	-- The first letter is a separate big label that flies to its slot (like the Fatality loader).
+	local first = Instance.new("TextLabel")
+	first.BackgroundTransparency, first.Text, first.Font, first.TextSize = 1, string.sub(text, 1, 1), Enum.Font.GothamBold, 50
+	first.TextColor3, first.TextTransparency, first.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
+	first.Size, first.Position, first.Parent = UDim2.fromOffset(200, 50), UDim2.fromScale(0.5, 0.5), gui
+	local firstScale = Instance.new("UIScale")
+	firstScale.Scale, firstScale.Parent = scale * 4, first
+	gradientFor(first)
+
+	local follow
+	local function cellCenter()
+		local cell = cells[1]
+		return cell.AbsolutePosition + cell.AbsoluteSize / 2
 	end
+
+	task.spawn(function()
+		TweenService:Create(blur, TweenInfo.new(1), { Size = 60 }):Play()
+		local fade = TweenService:Create(dim, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { BackgroundTransparency = 0.7 })
+		fade:Play()
+		fade.Completed:Wait()
+		task.wait(0.5)
+		if splash.Gone then return end
+
+		TweenService:Create(first, TweenInfo.new(0.45, Enum.EasingStyle.Quint), { TextTransparency = 0 }):Play()
+		TweenService:Create(firstScale, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { Scale = scale }):Play()
+		task.wait(0.45)
+		if splash.Gone then return end
+
+		local target = cellCenter()
+		TweenService:Create(first, TweenInfo.new(0.35, Enum.EasingStyle.Quint), { Position = UDim2.fromOffset(target.X, target.Y) }):Play()
+		task.wait(0.5)
+		if splash.Gone then return end
+		follow = RunService.Heartbeat:Connect(function()
+			if cells[1].Parent then
+				local center = cellCenter()
+				first.Position = UDim2.fromOffset(center.X, center.Y)
+			end
+		end)
+
+		for index = 2, #letters do
+			TweenService:Create(letters[index], TweenInfo.new(0.65, Enum.EasingStyle.Quint), { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
+		end
+		splash.LogoCanShow = true
+		showLogo()
+		task.wait(0.65 + hold)
+		splash.IntroDone = true
+	end)
 
 	function splash.WaitMin()
-		local left = splash.MinTime - (os.clock() - splash.Started)
-		if left > 0 then task.wait(left) end
+		while not splash.IntroDone and not splash.Gone do task.wait() end
 	end
 	function splash.Destroy()
 		if splash.Gone then return end
 		splash.Gone = true
+		if follow then follow:Disconnect() end
 		pcall(function() gui:Destroy() end)
 		pcall(function() blur:Destroy() end)
 	end
 	function splash.Close()
 		if splash.Gone then return end
-		local outro = TweenInfo.new(0.55, Enum.EasingStyle.Quad)
-		for _, label in letters do TweenService:Create(label, outro, { TextTransparency = 1 }):Play() end
+		local outro = TweenInfo.new(1, Enum.EasingStyle.Quint)
+		TweenService:Create(first, outro, { TextTransparency = 1 }):Play()
+		for index = 2, #letters do TweenService:Create(letters[index], outro, { TextTransparency = 1 }):Play() end
 		TweenService:Create(logo, outro, { ImageTransparency = 1 }):Play()
 		TweenService:Create(dim, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(blur, outro, { Size = 0 }):Play()
-		task.delay(0.6, splash.Destroy)
+		task.delay(1.05, splash.Destroy)
 	end
 	return splash
 end
