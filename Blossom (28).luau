@@ -2,7 +2,7 @@
 --[[
 	Blossom UI Library (single file)
 
-	local Blossom = loadstring(readfile("Blossom.luau"))()      -- executor (loader script only; the library itself does no file/network I/O, see Blossom.FS)
+	local Blossom = loadstring(readfile("Blossom.luau"))()      -- executor (loader script only)
 	local Blossom = require(path.to.Blossom)                    -- Studio
 
 	local Window = Blossom.new({ Title = "Blossom", Script = "blossom.lua", Build = "operation one" })
@@ -23,7 +23,7 @@
 	            (also Blossom.Toggles / Blossom.Options), object:OnChanged(fn), object:SetValue(v), Window:OnUnload(fn).
 
 	Icons:      Lucide icon names from lucide.dev/icons: Icon = "target", "bot", "settings", "swords".
-	            Downloaded from GitHub on first use and cached in Blossom/icons. Blossom.AddIcon(name, svg) adds your own.
+	            Downloaded from GitHub (Lucide) on first use and cached in <root>/assets/icons. Blossom.AddIcon(name, svg) adds your own.
 	            Blossom.new options: IconBase (another URL folder with <name>.svg), IconStroke (default 2).
 
 	Hotkey list: lists every bind (also unassigned ones). Blossom.new options HotkeyOnlyAssigned = true (hide binds without a key)
@@ -39,10 +39,31 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
--- No file or network access by default. The library never touches the executor workspace or the internet on its own.
--- A script built on top can opt in per function, e.g. Blossom.FS.readfile = readfile; Blossom.FS.httpget = function(u) return game:HttpGet(u) end
--- Without them: configs, themes, autoload, icon download and URL logos are off; everything else works.
+-- File / network access goes through this one table. By default it points at the executor functions, so Lucide icons,
+-- the logo, configs and themes work. To switch a feature off, set the entry to nil before Blossom.new, e.g.
+-- Blossom.FS.writefile = nil (no disk writes) or Blossom.FS.httpget = nil (no downloads).
 local FS = {}
+do
+	local function fn(value) return typeof(value) == "function" and value or nil end
+	FS.readfile, FS.writefile, FS.isfile = fn(readfile), fn(writefile), fn(isfile)
+	FS.isfolder, FS.makefolder = fn(isfolder), fn(makefolder)
+	FS.listfiles, FS.delfile = fn(listfiles), fn(delfile)
+	FS.getcustomasset = fn(getcustomasset) or fn(getsynasset)
+	local requester = fn(request) or fn(http_request) or (typeof(syn) == "table" and fn(syn.request)) or nil
+	FS.httpget = function(url)
+		local ok, body = pcall(function() return game:HttpGet(url) end)
+		if ok and type(body) == "string" and body ~= "" then return body end
+		if requester then
+			local okRequest, response = pcall(requester, { Url = url, Method = "GET" })
+			if okRequest and type(response) == "table" and type(response.Body) == "string" and response.Body ~= "" then
+				return response.Body
+			end
+		end
+		local okAsync, text = pcall(HttpService.GetAsync, HttpService, url)
+		if okAsync and type(text) == "string" and text ~= "" then return text end
+		return nil
+	end
+end
 
 local INTER = "rbxassetid://12187365364"
 local Vec2, Dim2 = Vector2.new, UDim2.new
@@ -141,17 +162,17 @@ local ThemeOrder = { "Blossom", "Afterglow", "Frostbite", "Volt", "Obsidian", "S
 local BuiltInThemeJSON = {
 	{ "Necro", [[
 {
-    "Background": "1c1824",
-    "Tab": "16121d",
-    "Outline": "3a304a",
-    "Inline": "251f30",
-    "Text": "ece8f4",
-    "InactiveText": "827896",
-    "Accent": "78d6a0",
-    "Element": "221d2d",
-    "Gradient": "a8a6b0",
+    "Background": "17141f",
+    "Tab": "110e18",
+    "Outline": "352c45",
+    "Inline": "221c2e",
+    "Text": "eeeaf6",
+    "InactiveText": "8a7f9e",
+    "Accent": "9d6fe8",
+    "Element": "1d1828",
+    "Gradient": "b3a9c6",
     "Shadow": "000000",
-    "HoveredElement": "383048"
+    "HoveredElement": "342b46"
 }
 ]] },
 	{ "Crypt", [[
@@ -254,12 +275,12 @@ for index = #BuiltInThemeJSON, 1, -1 do
 	addThemeJSON(BuiltInThemeJSON[index][1], BuiltInThemeJSON[index][2], true)
 end
 
--- Blood Moon is the default theme and sits at the top of the list.
+-- Necro (palette taken from the logo) is the default theme and sits at the top of the list.
 do
-	local index = table.find(ThemeOrder, "Blood Moon")
+	local index = table.find(ThemeOrder, "Necro")
 	if index then
 		table.remove(ThemeOrder, index)
-		table.insert(ThemeOrder, 1, "Blood Moon")
+		table.insert(ThemeOrder, 1, "Necro")
 	end
 end
 local ThemeKeys = {
@@ -281,7 +302,7 @@ local Fonts = {
 local FontOrder = { "Inter", "Builder Sans", "Roboto", "Montserrat", "Source Sans Pro", "Ubuntu", "Nunito", "Arimo" }
 local WeightOrder = { "Regular", "Medium", "SemiBold", "Bold" }
 
-local Current = table.clone(Themes["Blood Moon"] or Themes.Blossom)
+local Current = table.clone(Themes["Necro"] or Themes["Blood Moon"] or Themes.Blossom)
 local Casing = "Normal"
 local FontFamily = INTER
 local BodyWeight = Enum.FontWeight.SemiBold
@@ -836,6 +857,7 @@ end
 local IconBase = {
 	"https://raw.githubusercontent.com/lucide-icons/lucide/main/icons/",
 	"https://cdn.jsdelivr.net/gh/lucide-icons/lucide@main/icons/",
+	"https://unpkg.com/lucide-static@latest/icons/",
 }
 local IconStroke = 2   -- Lucide's own stroke width on its 24 unit grid
 local IconAliases = {
@@ -846,7 +868,7 @@ local IconAliases = {
 local IconSVG = {
 	["blossom-resize"] = '<path d="M21 15l-6 6"/><path d="M21 8L8 21"/>',
 }
-local IconGeometry, IconPending = {}, {}
+local IconGeometry, IconPending, IconText, IconFailed = {}, {}, {}, {}
 
 -- Flattens one SVG path string into polylines ({ x1, y1, x2, y2, ... }) on the 24 unit grid.
 local function pathPolylines(d, out)
@@ -1071,22 +1093,30 @@ end
 
 local function iconSource(name)
 	if IconSVG[name] then return IconSVG[name] end
+	if IconText[name] then return IconText[name] end
 	local path = assetDir() .. "/icons/" .. name .. ".svg"
 	if typeof(FS.isfile) == "function" and typeof(FS.readfile) == "function" and FS.isfile(path) then
 		local ok, text = pcall(FS.readfile, path)
-		if ok and type(text) == "string" and string.find(text, "<svg", 1, true) then return text end
-	end
-	for _, base in IconBase do
-		local text = httpGet(base .. name .. ".svg")
-		if text and string.find(text, "<svg", 1, true) then
-			if typeof(FS.writefile) == "function" then
-				if typeof(FS.makefolder) == "function" then
-					pcall(ensureDir, assetDir() .. "/icons")
-				end
-				pcall(FS.writefile, path, text)
-			end
+		if ok and type(text) == "string" and string.find(text, "<svg", 1, true) then
+			IconText[name] = text
 			return text
 		end
+	end
+	for attempt = 1, 2 do
+		for _, base in IconBase do
+			local text = httpGet(base .. name .. ".svg")
+			if text and string.find(text, "<svg", 1, true) then
+				IconText[name] = text
+				if typeof(FS.writefile) == "function" then
+					if typeof(FS.makefolder) == "function" then
+						pcall(ensureDir, assetDir() .. "/icons")
+					end
+					pcall(FS.writefile, path, text)
+				end
+				return text
+			end
+		end
+		if attempt == 1 then task.wait(0.4) end
 	end
 	return nil
 end
@@ -1095,14 +1125,21 @@ end
 local function loadIcon(name, callback)
 	local ready = IconGeometry[name]
 	if ready then callback(ready) return end
+	-- a failed download is not remembered for good: it is retried after a short pause
+	if IconFailed[name] and os.clock() - IconFailed[name] < 20 then callback({}) return end
 	local waiting = IconPending[name]
 	if waiting then table.insert(waiting, callback) return end
 	IconPending[name] = { callback }
 	task.spawn(function()
 		local text = string.match(name, "^[%w%-_]+$") and iconSource(name)
 		local polylines = text and parseSVG(text) or {}
-		if #polylines == 0 then warn("[Blossom] icon not found: " .. name) end
-		IconGeometry[name] = polylines
+		if #polylines == 0 then
+			IconFailed[name] = os.clock()
+			warn("[Blossom] icon not found: " .. name .. (FS.httpget and "" or " (downloads are off: Blossom.FS.httpget is nil)"))
+		else
+			IconFailed[name] = nil
+			IconGeometry[name] = polylines
+		end
 		local list = IconPending[name]
 		IconPending[name] = nil
 		for _, fn in list do fn(polylines) end
@@ -4254,33 +4291,42 @@ local function resolveImage(value, callback)
 			if not FS.isfile(path) then
 				if typeof(FS.writefile) ~= "function" then return end
 				local body = httpGet(value)
-				if not body or (string.sub(body, 2, 4) ~= "PNG" and string.sub(body, 1, 2) ~= "\255\216") then return end
+				if not body then body = httpGet(value) end
+				if not body or #body < 100 or (string.sub(body, 2, 4) ~= "PNG" and string.sub(body, 1, 2) ~= "\255\216") then return end
 				ensureDir(assetDir())
 				pcall(FS.writefile, path, body)
 			end
 		else
 			path = string.find(value, "/", 1, true) and value or assetDir() .. "/" .. value
 		end
-		if not FS.isfile(path) then return end
-		local ok, asset = pcall(getAsset, path)
-		if ok and asset then callback(asset) end
+		if not FS.isfile(path) then
+			warn("[Blossom] logo could not be loaded: " .. tostring(value))
+			return
+		end
+		for _ = 1, 4 do
+			local ok, asset = pcall(getAsset, path)
+			if ok and asset and asset ~= "" then callback(asset) return end
+			task.wait(0.25)
+		end
+		warn("[Blossom] logo file exists but getcustomasset failed: " .. path)
 	end)
 end
 
--- Full-screen intro (Fatality loader style): blur + dim, the first letter drops in big, shrinks to the centre and
--- slides into place, the other letters rise in one after another, then everything fades out. Tinted by the accent colour.
+-- Full-screen intro (Fatality loader style, text only): blur + dim, the first letter drops in big, shrinks and slides into
+-- its slot, the other letters rise in one after another, an accent line draws under the word, then everything fades out.
 local function createSplash(win, options)
 	if options.Splash == false then return nil end
 	local Lighting = game:GetService("Lighting")
 	local TextService = game:GetService("TextService")
 	local splash = { Started = os.clock(), IntroDone = false }
-	local hold = options.SplashHold or 1.2
+	local hold = options.SplashHold or 1
 	local scale = options.SplashScale or 3
 	local accent = Current.Accent
-	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.5)
-	local logoSize = options.LogoSize or 72
-	local wantLogo = options.Logo ~= false
+	local light = accent:Lerp(Color3.new(1, 1, 1), 0.3)
+	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.4)
 	local text = tostring(options.SplashText or win.Title or "Blossom")
+	local FONT, CELL_H, STAGGER = Enum.Font.GothamBold, 100, 0.07
+	local ease = Enum.EasingStyle.Quint
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "BlossomSplash", false, true
@@ -4294,69 +4340,59 @@ local function createSplash(win, options)
 	dim.BackgroundColor3, dim.BackgroundTransparency, dim.BorderSizePixel = Color3.new(0, 0, 0), 1, 0
 	dim.Size, dim.Parent = UDim2.fromScale(1, 1), gui
 
-	local row = Instance.new("Frame")
-	row.BackgroundTransparency, row.AnchorPoint, row.Position = 1, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
-	row.AutomaticSize, row.Size, row.Parent = Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), gui
-	local list = Instance.new("UIListLayout")
-	list.FillDirection, list.VerticalAlignment, list.HorizontalAlignment = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.HorizontalAlignment.Center
-	list.Padding, list.SortOrder, list.Parent = UDim.new(0, scale * 5), Enum.SortOrder.LayoutOrder, row
-
-	-- Logo: plain image, no frame / stroke / rounding around it.
-	local logo = Instance.new("ImageLabel")
-	logo.BackgroundTransparency, logo.BorderSizePixel, logo.ImageTransparency = 1, 0, 1
-	logo.ScaleType, logo.Size, logo.LayoutOrder = Enum.ScaleType.Fit, UDim2.fromOffset(logoSize, logoSize), 0
-	logo.Visible = wantLogo
-	if options.LogoColor then logo.ImageColor3 = options.LogoColor end
-	logo.Parent = row
-	local logoReady, logoShown = false, false
-	local function showLogo()
-		if logoReady and splash.LogoCanShow and not logoShown and logo.Parent then
-			logoShown = true
-			TweenService:Create(logo, TweenInfo.new(0.65, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
-		end
-	end
-	function splash.SetLogo(asset)
-		if not logo.Parent then return end
-		logo.Image, logoReady = asset, true
-		showLogo()
+	-- widths are measured up front, so the word has a fixed size and every slot is known before the first frame
+	local widths, total = {}, 0
+	for index = 1, #text do
+		local char = string.sub(text, index, index)
+		local bounds = TextService:GetTextSize(char == " " and "i" or char, 50, FONT, Vector2.new(1000, 1000))
+		widths[index] = math.ceil((bounds.X + 7) * scale)
+		total += widths[index]
 	end
 
 	local word = Instance.new("Frame")
-	word.BackgroundTransparency, word.AutomaticSize, word.Size, word.LayoutOrder = 1, Enum.AutomaticSize.XY, UDim2.fromOffset(0, 0), 1
-	word.Parent = row
+	word.BackgroundTransparency, word.AnchorPoint, word.Position = 1, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+	word.Size, word.Parent = UDim2.fromOffset(total, CELL_H), gui
 	local wordList = Instance.new("UIListLayout")
-	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder, wordList.Padding = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder, UDim.new(0, scale * 5)
+	wordList.FillDirection, wordList.VerticalAlignment, wordList.SortOrder = Enum.FillDirection.Horizontal, Enum.VerticalAlignment.Center, Enum.SortOrder.LayoutOrder
 	wordList.Parent = word
 
-	local function gradientFor(label)
+	local function paint(label)
 		local gradient = Instance.new("UIGradient")
-		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(accent, dark), 88, label
+		gradient.Color, gradient.Rotation, gradient.Parent = ColorSequence.new(light, dark), 88, label
 	end
+
 	local letters, cells = {}, {}
 	for index = 1, #text do
 		local char = string.sub(text, index, index)
-		local bounds = TextService:GetTextSize(char == " " and "i" or char, 50, Enum.Font.GothamBold, Vector2.new(1000, 1000))
 		local cell = Instance.new("Frame")
-		cell.BackgroundTransparency, cell.LayoutOrder = 1, index
-		cell.Size, cell.Parent = UDim2.fromOffset((bounds.X + 4) * scale, 100), word
+		cell.BackgroundTransparency, cell.LayoutOrder, cell.Size, cell.Parent = 1, index, UDim2.fromOffset(widths[index], CELL_H), word
 		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, Enum.Font.GothamBold, 50
+		label.BackgroundTransparency, label.Text, label.Font, label.TextSize = 1, char, FONT, 50
 		label.TextColor3, label.TextTransparency, label.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
-		label.Size, label.Position, label.Parent = UDim2.fromOffset(bounds.X + 100, 50), UDim2.new(0.5, 0, 0.5, 200), cell
+		label.Size, label.Position, label.Parent = UDim2.fromOffset(widths[index] / scale + 60, 50), UDim2.new(0.5, 0, 0.5, 70), cell
 		local uiScale = Instance.new("UIScale")
 		uiScale.Scale, uiScale.Parent = scale, label
-		gradientFor(label)
+		paint(label)
 		letters[index], cells[index] = label, cell
 	end
 
-	-- The first letter is a separate big label that flies to its slot (like the Fatality loader).
+	-- accent line under the word: draws out from the middle and fades at both ends
+	local line = Instance.new("Frame")
+	line.BackgroundColor3, line.BackgroundTransparency, line.BorderSizePixel = accent, 1, 0
+	line.AnchorPoint, line.Position, line.Size = Vector2.new(0.5, 0.5), UDim2.new(0.5, 0, 0.5, math.floor(scale * 36)), UDim2.fromOffset(0, 2)
+	line.Parent = gui
+	local lineGradient = Instance.new("UIGradient")
+	lineGradient.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) })
+	lineGradient.Parent = line
+
+	-- the first letter is a separate big label that flies to its slot (like the Fatality loader)
 	local first = Instance.new("TextLabel")
-	first.BackgroundTransparency, first.Text, first.Font, first.TextSize = 1, string.sub(text, 1, 1), Enum.Font.GothamBold, 50
+	first.BackgroundTransparency, first.Text, first.Font, first.TextSize = 1, string.sub(text, 1, 1), FONT, 50
 	first.TextColor3, first.TextTransparency, first.AnchorPoint = Color3.new(1, 1, 1), 1, Vector2.new(0.5, 0.5)
 	first.Size, first.Position, first.Parent = UDim2.fromOffset(200, 50), UDim2.fromScale(0.5, 0.5), gui
 	local firstScale = Instance.new("UIScale")
 	firstScale.Scale, firstScale.Parent = scale * 4, first
-	gradientFor(first)
+	paint(first)
 
 	local follow
 	local function cellCenter()
@@ -4365,21 +4401,26 @@ local function createSplash(win, options)
 	end
 
 	task.spawn(function()
-		TweenService:Create(blur, TweenInfo.new(1), { Size = 60 }):Play()
-		local fade = TweenService:Create(dim, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { BackgroundTransparency = 0.7 })
+		TweenService:Create(blur, TweenInfo.new(1, ease), { Size = 30 }):Play()
+		local fade = TweenService:Create(dim, TweenInfo.new(0.5, ease), { BackgroundTransparency = 0.5 })
 		fade:Play()
 		fade.Completed:Wait()
-		task.wait(0.5)
+		task.wait(0.35)
 		if splash.Gone then return end
 
-		TweenService:Create(first, TweenInfo.new(0.45, Enum.EasingStyle.Quint), { TextTransparency = 0 }):Play()
-		TweenService:Create(firstScale, TweenInfo.new(0.5, Enum.EasingStyle.Quint), { Scale = scale }):Play()
-		task.wait(0.45)
+		-- wait until the word is laid out, then fly the first letter to its real slot
+		local waited = 0
+		while cells[1].AbsoluteSize.X <= 0 and waited < 2 and not splash.Gone do waited += task.wait() end
+		if splash.Gone then return end
+
+		TweenService:Create(first, TweenInfo.new(0.5, ease), { TextTransparency = 0 }):Play()
+		TweenService:Create(firstScale, TweenInfo.new(0.55, ease), { Scale = scale }):Play()
+		task.wait(0.5)
 		if splash.Gone then return end
 
 		local target = cellCenter()
-		TweenService:Create(first, TweenInfo.new(0.35, Enum.EasingStyle.Quint), { Position = UDim2.fromOffset(target.X, target.Y) }):Play()
-		task.wait(0.5)
+		TweenService:Create(first, TweenInfo.new(0.45, ease), { Position = UDim2.fromOffset(target.X, target.Y) }):Play()
+		task.wait(0.45)
 		if splash.Gone then return end
 		follow = RunService.Heartbeat:Connect(function()
 			if cells[1].Parent then
@@ -4389,14 +4430,17 @@ local function createSplash(win, options)
 		end)
 
 		for index = 2, #letters do
-			TweenService:Create(letters[index], TweenInfo.new(0.65, Enum.EasingStyle.Quint), { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
+			task.delay((index - 2) * STAGGER, function()
+				if splash.Gone then return end
+				TweenService:Create(letters[index], TweenInfo.new(0.7, ease), { Position = UDim2.new(0.5, 0, 0.5, 0), TextTransparency = 0 }):Play()
+			end)
 		end
-		splash.LogoCanShow = true
-		showLogo()
-		task.wait(0.65 + hold)
+		TweenService:Create(line, TweenInfo.new(0.9, ease), { Size = UDim2.fromOffset(total, 2), BackgroundTransparency = 0.15 }):Play()
+		task.wait(0.7 + math.max(#letters - 2, 0) * STAGGER + hold)
 		splash.IntroDone = true
 	end)
 
+	function splash.SetLogo() end -- the intro is text only
 	function splash.WaitMin()
 		while not splash.IntroDone and not splash.Gone do task.wait() end
 	end
@@ -4409,13 +4453,13 @@ local function createSplash(win, options)
 	end
 	function splash.Close()
 		if splash.Gone then return end
-		local outro = TweenInfo.new(1, Enum.EasingStyle.Quint)
+		local outro = TweenInfo.new(0.9, ease)
 		TweenService:Create(first, outro, { TextTransparency = 1 }):Play()
 		for index = 2, #letters do TweenService:Create(letters[index], outro, { TextTransparency = 1 }):Play() end
-		TweenService:Create(logo, outro, { ImageTransparency = 1 }):Play()
+		TweenService:Create(line, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(dim, outro, { BackgroundTransparency = 1 }):Play()
 		TweenService:Create(blur, outro, { Size = 0 }):Play()
-		task.delay(1.05, splash.Destroy)
+		task.delay(0.95, splash.Destroy)
 	end
 	return splash
 end
@@ -4439,8 +4483,10 @@ function Window:_applyLogo(asset)
 	local image = Instance.new("ImageLabel")
 	image.Name, image.BackgroundTransparency, image.BorderSizePixel = "Logo", 1, 0
 	image.Image, image.ScaleType = asset, Enum.ScaleType.Fit
-	image.Position, image.Size = Offset(Metrics.Pad * 2 - 1, 13), Offset(24, 24)
+	image.ImageTransparency = 1
+	image.Position, image.Size = Offset(Metrics.Pad * 2 - 4, 10), Offset(30, 30)
 	image.Parent = sidebar
+	TweenService:Create(image, TweenInfo.new(0.45, Enum.EasingStyle.Quint), { ImageTransparency = 0 }):Play()
 	self.SideLogo = image
 end
 
@@ -4485,7 +4531,7 @@ function Blossom.new(options)
 		ThemeRows = {}, HotkeyEntries = {}, HotkeyOrder = {}, NotifyStack = {}, Connections = {}, Moved = {}, PendingThemeKeys = {}, Options = {}, Toggles = {}, UnloadCallbacks = {},
 		ThemeClock = 0, SidebarY = Metrics.FirstCategory, SidebarHasTabs = false, SidebarAfterCategory = false,
 		DPI = 1, ScaleTargets = {}, BaseMinSize = minSize,
-		Visible = true, HideUnload = options.HideUnload == true, ThemeName = options.Theme or (Themes["Blood Moon"] and "Blood Moon" or "Blossom"), MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
+		Visible = true, HideUnload = options.HideUnload == true, ThemeName = options.Theme or (Themes["Necro"] and "Necro" or "Blossom"), MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
 		LastPopupTime = 0, DropdownClosedAt = 0, PopupStack = {},
 		Extras = {}, OverlayState = {}, OverlayFaders = {}, OverlayWanted = {},
 		HotkeyOnlyAssigned = options.HotkeyOnlyAssigned == true, HotkeyOnlyEnabled = options.HotkeyOnlyEnabled == true,
