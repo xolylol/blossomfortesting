@@ -22,6 +22,20 @@
 	Obsidian style: Window:AddTab, Tab:AddGroupbox, Groupbox:AddToggle("Index", { Text = ... }), Window.Toggles / Window.Options
 	            (also Blossom.Toggles / Blossom.Options), object:OnChanged(fn), object:SetValue(v), Window:OnUnload(fn).
 
+	Notifications (configured by the script author, in code):
+		Blossom.new({ Notify = { Side = "Right", Vertical = "Top", Sound = "rbxasset://sounds/electronicpingshort.wav" } })
+		Window:SetNotify({ ProgressStyle = "Inset", Duration = 5 })      -- change any setting later
+		Window:Notify("Preset applied")                                  -- default type: success
+		Window:Notify("Could not load", "error")                         -- success, error, warning, info
+		Window:Notify({ Text = "Hi", Type = "info", Icon = "bell", Color = Color3.new(1, 1, 1), Sound = false, Duration = 8 })
+		Window:AddNotifyType("kill", { Icon = "skull", Color = Color3.fromRGB(222, 92, 112), Sound = 123456 })
+		Settings: Side, Vertical, Margin, Gap, Duration, Max, Name (false = hidden), Logo (bool),
+		          Progress (bool), ProgressStyle ("Flush"/"Inset"), ProgressEdge ("Bottom"/"Top"),
+		          ProgressMode ("Shrink"/"Grow"), ProgressHeight, ProgressColor,
+		          Sound (asset id, rbxasset path, file in <root>/assets, false), Volume, Pitch.
+		Per type and per call: Icon, Color (Color3 or theme key), Sound, Volume, Pitch, Duration, Progress*, Name, Logo.
+		Priority: call > type > window settings. The call returns { Dismiss, SetText }.
+
 	Icons:      Lucide icon names from lucide.dev/icons: Icon = "target", "bot", "settings", "swords".
 	            Downloaded from GitHub (Lucide) on first use and cached in <root>/assets/icons. Blossom.AddIcon(name, svg) adds your own.
 	            Blossom.new options: IconBase (another URL folder with <name>.svg), IconStroke (default 2).
@@ -2752,44 +2766,209 @@ function Window:SetHotkeyActive(object, active)
 	self:_layoutHotkeys()
 end
 
-function Window:Notify(options)
-	if type(options) == "string" then options = { Text = options } end
-	options = {
-		Text = options.Text or (options.Title and options.Description and options.Title .. ": " .. options.Description) or options.Description or options.Title,
-		Icon = options.Icon, Duration = options.Duration or options.Time,
-	}
-	local frame = new("Frame", { Bg = "Background", Size = Offset(60, 28), Radius = Metrics.FloatRadius, Border = "Outline", Visible = false }, self.Notifications)
-	makeIcon(frame, options.Icon or "check", 14, function() return RGB(112, 205, 132) end, "Background", { Position = Offset(8, 7) })
-	local text = label(frame, { Text = options.Text, TextSize = 12, X = 28, RowH = 28, W = 340, Truncate = Enum.TextTruncate.AtEnd })
-	local entry = { Frame = frame, Fader = newFader(frame) }
-	local function fit() frame.Size = Offset(math.min(math.ceil(text.TextBounds.X), 340) + 38, 28) end
-	text:GetPropertyChangedSignal("TextBounds"):Connect(fit)
-	fit()
-	table.insert(self.NotifyStack, 1, entry)
-	local function stack()
-		local count = #self.NotifyStack
-		for index, item in self.NotifyStack do
-			local y = (count - index) * 36
-			if not item.Placed then
-				item.Placed = true
-				item.Frame.Position = Offset(-36, y)
-			end
-			animate(item.Frame, "Position", Offset(0, y), "Settle")
+-- Notification defaults. Blossom.new({ Notify = {...} }) and Window:SetNotify({...}) override them per window.
+local NotifyDefaults = {
+	Side = "Right", Vertical = "Top", Margin = 16, Gap = 8, Duration = 3.5, Max = 6,
+	Name = nil, -- nil = window title, false = no name column
+	Logo = true,
+	Progress = true, ProgressStyle = "Flush", ProgressEdge = "Bottom", ProgressMode = "Shrink", ProgressHeight = 2,
+	ProgressColor = nil, -- nil = the type colour
+	Sound = false, Volume = 0.5, Pitch = 1,
+}
+
+local NotifyTypes = {
+	success = { Icon = "check", Color = RGB(112, 205, 132) },
+	error = { Icon = "circle-x", Color = RGB(222, 92, 112) },
+	warning = { Icon = "triangle-alert", Color = RGB(240, 190, 90) },
+	info = { Icon = "info", Color = "Accent" },
+}
+
+local NOTIFY_H, NOTIFY_TEXT_MAX = 40, 380
+
+local function resolveSound(value)
+	if type(value) == "number" then return "rbxassetid://" .. value end
+	if type(value) ~= "string" or value == "" then return nil end
+	if string.match(value, "^rbxasset") then return value end
+	if string.match(value, "^%d+$") then return "rbxassetid://" .. value end
+	if not (FS.getcustomasset and FS.isfile) then return nil end
+	local path = string.find(value, "/", 1, true) and value or assetDir() .. "/" .. value
+	if not FS.isfile(path) then
+		warn("[Blossom] sound file not found: " .. path)
+		return nil
+	end
+	local ok, asset = pcall(FS.getcustomasset, path)
+	return ok and asset or nil
+end
+
+local function playSound(value, volume, pitch)
+	local id = resolveSound(value)
+	if not id then return end
+	local sound = Instance.new("Sound")
+	sound.SoundId, sound.Volume, sound.PlaybackSpeed = id, volume, pitch
+	sound.Parent = game:GetService("SoundService")
+	sound.Ended:Once(function() sound:Destroy() end)
+	sound:Play()
+	-- an asset that never loads never fires Ended
+	task.delay(15, function() sound:Destroy() end)
+end
+
+function Window:SetNotify(settings)
+	for key, value in settings do
+		if key == "Types" then
+			for name, definition in value do self:AddNotifyType(name, definition) end
+		else
+			self.NotifySettings[key] = value
 		end
 	end
-	function entry.Dismiss()
-		if entry.Gone then return end
-		entry.Gone = true
-		table.remove(self.NotifyStack, table.find(self.NotifyStack, entry))
-		animate(frame, "Position", Offset(-36, frame.Position.Y.Offset), "Smooth")
-		entry.Fader:Hide(function() frame:Destroy() end)
-		stack()
+	self:_layoutNotifications()
+end
+
+-- Adds a type, or changes only the given fields of an existing one.
+function Window:AddNotifyType(name, definition)
+	name = string.lower(name)
+	local merged = table.clone(self.NotifyTypes[name] or NotifyTypes.success)
+	for key, value in definition do merged[key] = value end
+	self.NotifyTypes[name] = merged
+end
+
+function Window:_layoutNotifications()
+	local settings = self.NotifySettings
+	local right, bottom = settings.Side ~= "Left", settings.Vertical == "Bottom"
+	local sx, sy = right and 1 or 0, bottom and 1 or 0
+	local x = right and -settings.Margin or settings.Margin
+	local offset = settings.Margin
+	for _, entry in self.NotifyStack do
+		local y = bottom and -offset or offset
+		entry.Frame.AnchorPoint = Vec2(sx, sy)
+		if not entry.Placed then
+			entry.Placed = true
+			entry.Frame.Position = Dim2(sx, x + (right and 60 or -60), sy, y)
+		end
+		animate(entry.Frame, "Position", Dim2(sx, x, sy, y), "Smooth")
+		offset += NOTIFY_H + settings.Gap
 	end
-	stack()
+end
+
+function Window:Notify(options, kind)
+	if type(options) ~= "table" then options = { Text = tostring(options) } end
+	local settings = self.NotifySettings
+	local typeName = string.lower(kind or options.Type or "success")
+	local definition = self.NotifyTypes[typeName] or self.NotifyTypes.success
+
+	-- call > type > window settings
+	local function pick(key)
+		if options[key] ~= nil then return options[key] end
+		if definition[key] ~= nil then return definition[key] end
+		return settings[key]
+	end
+
+	local message = options.Text
+		or (options.Title and options.Description and options.Title .. ": " .. options.Description)
+		or options.Description or options.Title or ""
+	local duration = options.Duration or options.Time or definition.Duration or settings.Duration
+	local colorValue = pick("Color")
+	local color = function()
+		if type(colorValue) == "string" then return Current[colorValue] or Current.Accent end
+		return colorValue or Current.Accent
+	end
+
+	-- CanvasGroup so the flush progress line is clipped by the rounded corners
+	local frame = new("CanvasGroup", {
+		Bg = "Background", Size = Offset(200, NOTIFY_H), Radius = Metrics.FloatRadius, Border = "Outline", Visible = false,
+	}, self.Notifications)
+
+	local name = pick("Name")
+	if name == nil then name = self.Title end
+	local logo, nameText, divider
+	if pick("Logo") and self.LogoAsset then
+		logo = new("ImageLabel", { Image = self.LogoAsset, Size = Offset(24, 24), ScaleType = Enum.ScaleType.Fit }, frame)
+	end
+	if name then
+		nameText = label(frame, { Text = tostring(name), TextSize = 13, RowH = NOTIFY_H, W = 200 })
+		divider = new("Frame", { Bg = "Outline", Size = Offset(1, NOTIFY_H) }, frame)
+	end
+	local icon = makeIcon(frame, pick("Icon") or "check", 16, color, "Background")
+	local text = label(frame, {
+		Text = tostring(message), TextSize = 12, RowH = NOTIFY_H, W = NOTIFY_TEXT_MAX, Truncate = Enum.TextTruncate.AtEnd,
+	})
+
+	local bar, barHeight, barInset
+	if pick("Progress") then
+		local flush = pick("ProgressStyle") ~= "Inset"
+		local top = pick("ProgressEdge") == "Top"
+		barHeight, barInset = pick("ProgressHeight"), flush and 0 or 12
+		local gap = flush and 0 or 4
+		local barColor = pick("ProgressColor")
+		bar = new("Frame", {
+			Bg = barColor and function()
+				if type(barColor) == "string" then return Current[barColor] or Current.Accent end
+				return barColor
+			end or color,
+			Radius = not flush and FULL or nil,
+			AnchorPoint = Vec2(0, top and 0 or 1),
+			Position = Dim2(0, barInset, top and 0 or 1, top and gap or -gap),
+		}, frame)
+	end
+
+	local function fit()
+		local x = 14
+		if logo then
+			logo.Position = Offset(x, (NOTIFY_H - 24) / 2)
+			x += 34
+		end
+		if nameText then
+			local width = math.ceil(nameText.TextBounds.X)
+			nameText.Position = Offset(x, nameText.Position.Y.Offset)
+			x += width + 14
+			divider.Position = Offset(x, 0)
+			x += 15
+		end
+		icon.Root.Position = Offset(x, (NOTIFY_H - 16) / 2)
+		x += 24
+		local width = math.min(math.ceil(text.TextBounds.X), NOTIFY_TEXT_MAX)
+		text.Position = Offset(x, text.Position.Y.Offset)
+		text.Size = Offset(NOTIFY_TEXT_MAX, NOTIFY_H)
+		frame.Size = Offset(math.max(200, x + width + 16), NOTIFY_H)
+	end
+	text:GetPropertyChangedSignal("TextBounds"):Connect(fit)
+	if nameText then nameText:GetPropertyChangedSignal("TextBounds"):Connect(fit) end
+	fit()
+
+	local entry = { Frame = frame, Fader = newFader(frame) }
+	function entry.Dismiss()
+		if entry.Gone or self.Destroyed then return end
+		entry.Gone = true
+		local index = table.find(self.NotifyStack, entry)
+		if index then table.remove(self.NotifyStack, index) end
+		local position = frame.Position
+		local slide = self.NotifySettings.Side ~= "Left" and 60 or -60
+		animate(frame, "Position", Dim2(position.X.Scale, position.X.Offset + slide, position.Y.Scale, position.Y.Offset), "Smooth")
+		entry.Fader:Hide(function() frame:Destroy() end)
+		self:_layoutNotifications()
+	end
+	function entry.SetText(value)
+		if not entry.Gone then setText(text, tostring(value)) end
+	end
+
+	table.insert(self.NotifyStack, 1, entry)
+	self:_layoutNotifications()
 	entry.Fader:Show()
-	-- Rapid actions shouldn't bury the screen.
-	if #self.NotifyStack > 6 then self.NotifyStack[#self.NotifyStack].Dismiss() end
-	task.delay(options.Duration or 3, entry.Dismiss)
+
+	if bar then
+		-- scale based, so the line stays correct when the text (and width) changes
+		local full = Dim2(1, -barInset * 2, 0, barHeight)
+		local empty = Dim2(0, 0, 0, barHeight)
+		local grow = pick("ProgressMode") == "Grow"
+		bar.Size = grow and empty or full
+		TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = grow and full or empty }):Play()
+	end
+	playSound(pick("Sound"), pick("Volume"), pick("Pitch"))
+
+	while #self.NotifyStack > math.max(1, settings.Max) do
+		self.NotifyStack[#self.NotifyStack].Dismiss()
+	end
+	task.delay(duration, entry.Dismiss)
+	return entry
 end
 
 function Window:ApplyTheme(name, silent)
@@ -3948,14 +4127,15 @@ function Window:BuildSettings(tab)
 	end)
 	profiles:Button({ Name = "Create", Callback = function()
 		local name = cleanName(nameBox.Instance.Text)
-		if name == "" then self:Notify({ Text = "Enter a config name first." }); return end
+		if name == "" then self:Notify("Enter a config name first.", "warning"); return end
 		self:SaveConfig(name)
 		refreshList()
 		self:Notify(('Created "%s".'):format(name))
 	end })
 	profiles:Button({ Name = "Load", Callback = function()
 		if not selected then return end
-		self:Notify((self:LoadConfig(selected) and 'Loaded "%s".' or 'Could not load "%s".'):format(selected))
+		local ok = self:LoadConfig(selected)
+		self:Notify((ok and 'Loaded "%s".' or 'Could not load "%s".'):format(selected), ok and "success" or "error")
 	end })
 	profiles:Button({ Name = "Delete", Callback = function()
 		if selected then
@@ -3975,7 +4155,7 @@ function Window:BuildSettings(tab)
 	local importBox = profiles:Textbox({ Placeholder = "Paste config JSON", NoSave = true })
 	profiles:Button({ Name = "Export", Callback = function()
 		local copy = setclipboard or toclipboard
-		if typeof(copy) ~= "function" then self:Notify({ Text = "Clipboard is not available here." }); return end
+		if typeof(copy) ~= "function" then self:Notify("Clipboard is not available here.", "error"); return end
 		copy(selected and self:GetConfigText(selected) or self:ExportConfig())
 		self:Notify(selected and ('Copied "%s" to the clipboard.'):format(selected) or "Copied the current settings to the clipboard.")
 	end })
@@ -3983,7 +4163,7 @@ function Window:BuildSettings(tab)
 		local text = importBox.Instance.Text
 		if text == "" and typeof(getclipboard) == "function" then text = getclipboard() end
 		local ok, count = self:ImportConfig(text)
-		if not ok then self:Notify({ Text = "That is not a valid Blossom config." }); return end
+		if not ok then self:Notify("That is not a valid Blossom config.", "error"); return end
 		importBox:Set("", true)
 		local name = cleanName(nameBox.Instance.Text)
 		if name ~= "" then
@@ -4025,8 +4205,8 @@ function Window:BuildSettings(tab)
 	theming:Button({ Name = "Save Theme", Callback = function()
 		local name = cleanName(themeName.Instance.Text)
 		if name == "" then name = themeList.Value or "" end
-		if name == "" then self:Notify("Enter a theme name first."); return end
-		if Themes[name] and not UserThemes[name] then self:Notify("That name belongs to a built-in theme."); return end
+		if name == "" then self:Notify("Enter a theme name first.", "warning"); return end
+		if Themes[name] and not UserThemes[name] then self:Notify("That name belongs to a built-in theme.", "warning"); return end
 		self:SaveTheme(name)
 		refreshThemes()
 		themeDropdown:Set(name, true)
@@ -4039,7 +4219,7 @@ function Window:BuildSettings(tab)
 			themeDropdown:Set(name, true)
 			self:Notify(('Loaded theme "%s".'):format(name))
 		else
-			self:Notify(('Could not load "%s".'):format(name))
+			self:Notify(('Could not load "%s".'):format(name), "error")
 		end
 	end })
 	theming:Button({ Name = "Delete Theme", Callback = function()
@@ -4056,13 +4236,13 @@ function Window:BuildSettings(tab)
 		local name = themeList.Value
 		local json = self:ExportTheme(name)
 		local copy = setclipboard or toclipboard
-		if typeof(copy) ~= "function" then self:Notify("Clipboard is not available here."); return end
-		if not json then self:Notify("Select a saved theme or use the active theme."); return end
+		if typeof(copy) ~= "function" then self:Notify("Clipboard is not available here.", "error"); return end
+		if not json then self:Notify("Select a saved theme or use the active theme.", "warning"); return end
 		local ok = pcall(copy, json)
 		if ok then
 			self:Notify(name and ('Copied theme "%s" JSON.'):format(name) or "Copied the active theme JSON.")
 		else
-			self:Notify("Could not copy theme JSON.")
+			self:Notify("Could not copy theme JSON.", "error")
 		end
 	end })
 	theming:Button({ Name = "Import Theme JSON", Callback = function()
@@ -4073,7 +4253,7 @@ function Window:BuildSettings(tab)
 		end
 		local name = cleanName(themeName.Instance.Text)
 		local ok, count = self:ImportTheme(json, name)
-		if not ok then self:Notify("That is not a valid Blossom theme JSON."); return end
+		if not ok then self:Notify("That is not a valid Blossom theme JSON.", "error"); return end
 		themeImportBox:Set("", true)
 		refreshThemes()
 		if name ~= "" then
@@ -4530,6 +4710,10 @@ function Blossom.new(options)
 		Extras = {}, OverlayState = {}, OverlayFaders = {}, OverlayWanted = {},
 		HotkeyOnlyAssigned = options.HotkeyOnlyAssigned == true, HotkeyOnlyEnabled = options.HotkeyOnlyEnabled == true,
 	}, Window)
+	win.NotifySettings = table.clone(NotifyDefaults)
+	win.NotifyTypes = {}
+	for name, definition in NotifyTypes do win.NotifyTypes[name] = table.clone(definition) end
+	if options.Notify then win:SetNotify(options.Notify) end
 	ensureLoop()
 	LastWindow, Focus = win, win
 	Blossom.Options, Blossom.Toggles = win.Options, win.Toggles
@@ -4584,7 +4768,7 @@ function Blossom.new(options)
 	win.DragLayer = new("Frame", { Name = "Drag", Size = Dim2(1, 0, 1, 0), ZIndex = 30 }, screen)
 	win.Popups = new("Frame", { Name = "Popups", Size = Dim2(1, 0, 1, 0), ZIndex = 40 }, screen)
 	win.Dropdowns = new("Frame", { Name = "Dropdowns", Size = Dim2(1, 0, 1, 0), ZIndex = 45 }, screen)
-	win.Notifications = new("Frame", { Name = "Notifications", Position = Offset(16, 16), Size = Offset(400, 600), ZIndex = 50 }, screen)
+	win.Notifications = new("Frame", { Name = "Notifications", Size = Dim2(1, 0, 1, 0), ZIndex = 50 }, screen)
 
 	win:_buildWatermark(options)
 	win:_buildHotkeys()
