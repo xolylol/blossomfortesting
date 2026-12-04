@@ -1,11 +1,11 @@
 --!nocheck
 --[[
-	UI Library (single file)
+	Blossom UI Library (single file)
 
-	local Library = loadstring(readfile("Library.luau"))()      -- executor (loader script only)
-	local Library = require(path.to.Library)                    -- Studio
+	local Blossom = loadstring(readfile("Blossom.luau"))()      -- executor (loader script only)
+	local Blossom = require(path.to.Blossom)                    -- Studio
 
-	local Window = Library.new({ Title = "Library", Script = "library.lua", Build = "operation one" })
+	local Window = Blossom.new({ Title = "Blossom", Script = "blossom.lua", Build = "operation one" })
 	Window:Category("Combat")
 	local Rage = Window:Tab({ Name = "Rage", Icon = "target" })
 	local Main = Rage:Section({ Name = "Main", Icon = "robot", Side = 1 })
@@ -20,17 +20,17 @@
 	Sub-tabs:   local Players = Tab:SubTab({ Name = "Players" }); Players:Section({ Name = "ESP", Side = 1 })
 	Gear:       local t = Section:Toggle({ Name = "Enabled", Gear = true }); t.Gear:Slider({ Name = "Hit Chance", ... })
 	Obsidian style: Window:AddTab, Tab:AddGroupbox, Groupbox:AddToggle("Index", { Text = ... }), Window.Toggles / Window.Options
-	            (also Library.Toggles / Library.Options), object:OnChanged(fn), object:SetValue(v), Window:OnUnload(fn).
+	            (also Blossom.Toggles / Blossom.Options), object:OnChanged(fn), object:SetValue(v), Window:OnUnload(fn).
 
 	Icons:      Lucide icon names from lucide.dev/icons: Icon = "target", "bot", "settings", "swords".
-	            Downloaded from GitHub (Lucide) on first use and cached in <root>/assets/icons. Library.AddIcon(name, svg) adds your own.
-	            Library.new options: IconBase (another URL folder with <name>.svg), IconStroke (default 2).
+	            Downloaded from GitHub (Lucide) on first use and cached in <root>/assets/icons. Blossom.AddIcon(name, svg) adds your own.
+	            Blossom.new options: IconBase (another URL folder with <name>.svg), IconStroke (default 2).
 
-	Hotkey list: lists every bind (also unassigned ones). Library.new options HotkeyOnlyAssigned = true (hide binds without a key)
+	Hotkey list: lists every bind (also unassigned ones). Blossom.new options HotkeyOnlyAssigned = true (hide binds without a key)
 	and HotkeyOnlyEnabled = true (show only binds that are on). Both can be changed in Menu > Hotkey List > gear,
 	or from code: Window:SetHotkeyFilter(onlyAssigned, onlyEnabled).
 
-	Options for Library.new: Title, Script, Build, Theme, MenuKey, Font (a font family string),
+	Options for Blossom.new: Title, Script, Build, Theme, MenuKey, Font (a font family string),
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
@@ -40,8 +40,8 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 -- File / network access goes through this one table. By default it points at the executor functions, so Lucide icons,
--- the logo, configs and themes work. To switch a feature off, set the entry to nil before Library.new, e.g.
--- Library.FS.writefile = nil (no disk writes) or Library.FS.httpget = nil (no downloads).
+-- the logo, configs and themes work. To switch a feature off, set the entry to nil before Blossom.new, e.g.
+-- Blossom.FS.writefile = nil (no disk writes) or Blossom.FS.httpget = nil (no downloads).
 local FS = {}
 do
 	local function fn(value) return typeof(value) == "function" and value or nil end
@@ -73,20 +73,7 @@ local floor, round, abs = math.floor, math.round, math.abs
 local FULL = 99
 
 -- One folder per script (named after the Script option): <root>/configs, <root>/themes, <root>/stats, <root>/assets.
-local ROOT = "Library"
-
-local function getScriptLabel(options)
-	local value = tostring(options.Script or options.Title or "Library")
-	local lastSeparator = 0
-	for i = 1, #value do
-		local char = string.sub(value, i, i)
-		if char == "/" or char == "\\" then lastSeparator = i end
-	end
-	value = string.sub(value, lastSeparator + 1)
-	value = string.gsub(value, "%.[%w_%-]+$", "")
-	return value ~= "" and value or "Library"
-end
-
+local ROOT = "Blossom"
 local function ensureDir(path)
 	if typeof(FS.makefolder) ~= "function" or typeof(FS.isfolder) ~= "function" then return end
 	local built = ""
@@ -113,7 +100,7 @@ local Metrics = {
 }
 
 local Themes = {
-	Default = {
+	Blossom = {
 		Background = RGB(42, 44, 52), Tab = RGB(48, 50, 58), Outline = RGB(65, 68, 80), Inline = RGB(56, 58, 68),
 		Text = RGB(232, 234, 245), InactiveText = RGB(126, 130, 148), Accent = RGB(113, 159, 226), Element = RGB(54, 57, 68),
 		Gradient = RGB(172, 187, 209), Shadow = RGB(0, 0, 0), HoveredElement = RGB(72, 77, 90),
@@ -169,9 +156,9 @@ local Themes = {
 		Gradient = RGB(190, 190, 190), Shadow = RGB(0, 0, 0), HoveredElement = RGB(67, 70, 72),
 	},
 }
-local ThemeOrder = { "Default", "Afterglow", "Frostbite", "Volt", "Obsidian", "Sakura Drift", "Neon Mirage", "Copper Dust", "Abyss", "Porcelain", "Graphite" }
+local ThemeOrder = { "Blossom", "Afterglow", "Frostbite", "Volt", "Obsidian", "Sakura Drift", "Neon Mirage", "Copper Dust", "Abyss", "Porcelain", "Graphite" }
 -- Built-in themes defined as JSON (same hex format as saved/exported theme files).
--- Library.AddThemeJSON(name, json) registers more; duplicates (same name or same colours) are skipped.
+-- Blossom.AddThemeJSON(name, json) registers more; duplicates (same name or same colours) are skipped.
 local BuiltInThemeJSON = {
 	{ "Necro", [[
 {
@@ -268,7 +255,7 @@ local BuiltInThemeJSON = {
 local function themeFromJSON(json)
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
 	if not ok or type(data) ~= "table" then return nil end
-	local theme, found = table.clone(Themes.Default), 0
+	local theme, found = table.clone(Themes.Blossom), 0
 	for key, hex in data do
 		if theme[key] ~= nil and type(hex) == "string" then
 			local valid, color = pcall(Color3.fromHex, hex)
@@ -330,7 +317,7 @@ local Fonts = {
 local FontOrder = { "Inter", "Builder Sans", "Roboto", "Montserrat", "Source Sans Pro", "Ubuntu", "Nunito", "Arimo" }
 local WeightOrder = { "Regular", "Medium", "SemiBold", "Bold" }
 
-local Current = table.clone(Themes["Necro"] or Themes["Blood Moon"] or Themes.Default)
+local Current = table.clone(Themes["Necro"] or Themes["Blood Moon"] or Themes.Blossom)
 local Casing = "Normal"
 local FontFamily = INTER
 local BodyWeight = Enum.FontWeight.SemiBold
@@ -673,6 +660,8 @@ local Shadows = {
 local ShadowsAvailable = pcall(function() Instance.new("UIShadow"):Destroy() end)
 
 local function addShadow(inst, style)
+	-- Window/popup glow removed: fewer frames, nothing extra to draw while dragging.
+	if style == "Large" then return nil end
 	if not ShadowsAvailable then return nil end
 	local preset = Shadows[style]
 	local shadow = Instance.new("UIShadow")
@@ -876,8 +865,8 @@ end
 
 -------------------------------------------------------------------------------
 -- Icons: Lucide (lucide.dev). An icon name is a Lucide file name: "target", "bot", "settings", "flower".
--- The SVG is downloaded from GitHub on first use, cached in Library/icons and drawn from frames,
--- so no uploaded decals or asset ids are needed. Legacy icon aliases remain supported.
+-- The SVG is downloaded from GitHub on first use, cached in Blossom/icons and drawn from frames,
+-- so no uploaded decals or asset ids are needed. Old Blossom names still work through IconAliases.
 -------------------------------------------------------------------------------
 
 local IconBase = {
@@ -890,7 +879,7 @@ local IconAliases = {
 	robot = "bot", gear = "settings", layout = "layout-template", cube = "box",
 	reset = "rotate-ccw", logo = "flower", bullet = "crosshair",
 }
--- SVG text registered by name never touches the network (Library.AddIcon adds to this).
+-- SVG text registered by name never touches the network (Blossom.AddIcon adds to this).
 local IconSVG = {
 	["blossom-resize"] = '<path d="M21 15l-6 6"/><path d="M21 8L8 21"/>',
 }
@@ -1161,7 +1150,7 @@ local function loadIcon(name, callback)
 		local polylines = text and parseSVG(text) or {}
 		if #polylines == 0 then
 			IconFailed[name] = os.clock()
-			warn("[Library] icon not found: " .. name .. (FS.httpget and "" or " (downloads are off: Library.FS.httpget is nil)"))
+			warn("[Blossom] icon not found: " .. name .. (FS.httpget and "" or " (downloads are off: Blossom.FS.httpget is nil)"))
 		else
 			IconFailed[name] = nil
 			IconGeometry[name] = polylines
@@ -3579,7 +3568,7 @@ function Window:Toggle()
 end
 
 local ConfigMemory = {}
-local function configPath(name) return configDir() .. "/" .. name .. ".cfg" end
+local function configPath(name) return configDir() .. "/" .. name .. ".json" end
 
 local function jsonKeyLess(a, b)
 	local ua, ub = string.sub(a, 1, 1) == "_", string.sub(b, 1, 1) == "_"
@@ -3658,121 +3647,36 @@ local function applyValue(object, value)
 	end
 end
 
--- Configs use an object-list format (idx/type/value), then a compact XOR+Base64
--- envelope. This is obfuscation for portable .cfg files, not cryptographic security.
-local CFG_PREFIX = "RSCFG1"
-local CFG_KEY = "resonance-library-config-stream-v1"
-local CFG_B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local function base64Encode(data)
-	local out = {}
-	for i = 1, #data, 3 do
-		local a = string.byte(data, i) or 0
-		local b = string.byte(data, i + 1) or 0
-		local c = string.byte(data, i + 2) or 0
-		local n = a * 65536 + b * 256 + c
-		local x = math.floor(n / 262144) % 64 + 1
-		local y = math.floor(n / 4096) % 64 + 1
-		local z = math.floor(n / 64) % 64 + 1
-		local w = n % 64 + 1
-		table.insert(out, string.sub(CFG_B64, x, x))
-		table.insert(out, string.sub(CFG_B64, y, y))
-		table.insert(out, i + 1 <= #data and string.sub(CFG_B64, z, z) or "=")
-		table.insert(out, i + 2 <= #data and string.sub(CFG_B64, w, w) or "=")
-	end
-	return table.concat(out)
-end
-local function base64Decode(data)
-	if type(data) ~= "string" or #data % 4 ~= 0 then return nil end
-	local map = {}
-	for i = 1, #CFG_B64 do map[string.sub(CFG_B64, i, i)] = i - 1 end
-	local out = {}
-	for i = 1, #data, 4 do
-		local c1, c2 = string.sub(data, i, i), string.sub(data, i + 1, i + 1)
-		local c3, c4 = string.sub(data, i + 2, i + 2), string.sub(data, i + 3, i + 3)
-		local a, b = map[c1], map[c2]
-		local c, d = c3 == "=" and 0 or map[c3], c4 == "=" and 0 or map[c4]
-		if a == nil or b == nil or c == nil or d == nil then return nil end
-		local n = a * 262144 + b * 4096 + c * 64 + d
-		table.insert(out, string.char(math.floor(n / 65536) % 256))
-		if c3 ~= "=" then table.insert(out, string.char(math.floor(n / 256) % 256)) end
-		if c4 ~= "=" then table.insert(out, string.char(n % 256)) end
-	end
-	return table.concat(out)
-end
-local function hexBytePair(value)
-	return tonumber(value, 16)
-end
-local function encodeConfigPayload(json)
-	local nonce = string.format("%08x", math.random(0, 0x7fffffff))
-	local salt = {}
-	for i = 1, 4 do salt[i] = hexBytePair(string.sub(nonce, (i - 1) * 2 + 1, i * 2)) end
-	local bytes = table.create(#json)
-	for i = 1, #json do
-		local source = string.byte(json, i)
-		local keyByte = string.byte(CFG_KEY, (i - 1) % #CFG_KEY + 1)
-		local saltByte = salt[(i - 1) % 4 + 1]
-		bytes[i] = string.char(bit32.bxor(source, keyByte, saltByte, (i * 31) % 256))
-	end
-	return CFG_PREFIX .. ":" .. nonce .. ":" .. base64Encode(table.concat(bytes))
-end
-local function decodeConfigPayload(payload)
-	if type(payload) ~= "string" then return nil end
-	local nonce, encoded = string.match(payload, "^" .. CFG_PREFIX .. ":([%da-fA-F]+):([%w%+/=]+)$")
-	if not nonce or #nonce ~= 8 then return nil end
-	local encrypted = base64Decode(encoded)
-	if not encrypted then return nil end
-	local salt = {}
-	for i = 1, 4 do salt[i] = hexBytePair(string.sub(nonce, (i - 1) * 2 + 1, i * 2)) end
-	local bytes = table.create(#encrypted)
-	for i = 1, #encrypted do
-		local source = string.byte(encrypted, i)
-		local keyByte = string.byte(CFG_KEY, (i - 1) % #CFG_KEY + 1)
-		local saltByte = salt[(i - 1) % 4 + 1]
-		bytes[i] = string.char(bit32.bxor(source, keyByte, saltByte, (i * 31) % 256))
-	end
-	return table.concat(bytes)
-end
-
+-- Layout: { "Tab": { "Section": { "Element": value } } }. Flags without a Tab/Section/Name path go under "_custom".
 function Window:_snapshot()
-	local data = { _format = "ResonanceConfig", _version = 1, name = self.Title, objects = {} }
+	local data = { _format = "Blossom config", _version = 2 }
 	for flag, object in self.Flags do
 		local value = encodeValue(object)
 		if value ~= nil then
-			local kind = object.Item and object.Item.Kind or "Value"
-			local entry = { idx = flag, type = kind }
-			if object.Swatch then
-				entry.type = "ColorPicker"
-				entry.value = string.gsub(value.Color, "#", "")
-				entry.transparency = value.Alpha
-				if value.Animation then entry.animation = value.Animation end
-			elseif object.Chip then
-				entry.type, entry.key, entry.mode = "KeyPicker", value.Key, value.Mode
-			elseif object.Multi then
-				entry.type, entry.value, entry.multi = "Dropdown", value, true
-			elseif kind == "Textbox" then
-				entry.type, entry.text = "Input", value
+			local tab, section, name = string.match(flag, "^([^/]+)/([^/]+)/(.+)$")
+			if tab then
+				data[tab] = data[tab] or {}
+				data[tab][section] = data[tab][section] or {}
+				data[tab][section][name] = value
 			else
-				entry.value = value
+				data._custom = data._custom or {}
+				data._custom[flag] = value
 			end
-			table.insert(data.objects, entry)
 		end
 	end
-	table.sort(data.objects, function(a, b) return a.idx < b.idx end)
 	return data
 end
 
 function Window:ExportConfig()
-	local json = HttpService:JSONEncode(self:_snapshot())
-	return encodeConfigPayload(json)
+	return prettyJson(self:_snapshot())
 end
 
 function Window:_serialize()
 	return self:ExportConfig()
 end
 
--- Accepts current .cfg files, the sample object-list JSON format, and legacy nested JSON.
-function Window:_deserialize(payload)
-	local json = decodeConfigPayload(payload) or payload
+-- Returns (ok, how many settings were applied). Also reads the old flat format.
+function Window:_deserialize(json)
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
 	if not ok or type(data) ~= "table" then return false, 0 end
 	local applied = 0
@@ -3780,53 +3684,16 @@ function Window:_deserialize(payload)
 		local object = self.Flags[flag]
 		if object and pcall(applyValue, object, value) then applied += 1 end
 	end
-	local function resolveObjectIndex(index)
-		if self.Flags[index] then return index end
-		local match
-		for flag, object in self.Flags do
-			local itemName = object.Item and object.Item.Name
-			local shortName = string.match(flag, "([^/]+)$")
-			if itemName == index or shortName == index then
-				if match then return nil end -- avoid guessing when names collide
-				match = flag
-			end
-		end
-		return match
-	end
-	if type(data.objects) == "table" then
-		for _, entry in data.objects do
-			if type(entry) == "table" and type(entry.idx) == "string" then
-				local flag = resolveObjectIndex(entry.idx)
-				local object = flag and self.Flags[flag]
-				local value = entry.value
-				if entry.type == "ColorPicker" and value ~= nil then
-					local hex = tostring(value)
-					if string.sub(hex, 1, 1) ~= "#" then hex = "#" .. hex end
-					value = { Color = hex, Alpha = entry.transparency or 0, Animation = entry.animation }
-				elseif entry.type == "Input" then
-					value = entry.text
-				elseif entry.type == "KeyPicker" then
-					value = { Key = entry.key or "None", Mode = entry.mode or "Toggle" }
-				elseif entry.type == "Slider" and type(value) == "string" then
-					value = tonumber(value) or value
-				end
-				if flag and object and value ~= nil then apply(flag, value) end
-			end
-		end
-	else
-		for key, value in data do
-			if string.sub(key, 1, 1) ~= "_" or key == "_custom" then
-				if self.Flags[key] then
-					apply(key, value)
-				elseif type(value) == "table" then
-					for inner, item in value do
-						if key == "_custom" then
-							apply(inner, item)
-						elseif type(item) == "table" then
-							for name, entry in item do
-								apply(key .. "/" .. inner .. "/" .. name, entry)
-							end
-						end
+	for key, value in data do
+		if string.sub(key, 1, 1) ~= "_" or key == "_custom" then
+			if self.Flags[key] then
+				apply(key, value)
+			elseif type(value) == "table" then
+				for inner, item in value do
+					if key == "_custom" then
+						apply(inner, item)
+					elseif type(item) == "table" then
+						for name, entry in item do apply(key .. "/" .. inner .. "/" .. name, entry) end
 					end
 				end
 			end
@@ -3843,7 +3710,7 @@ function Window:ListConfigs()
 	local names = {}
 	if typeof(FS.listfiles) == "function" and typeof(FS.isfolder) == "function" and FS.isfolder(configDir()) then
 		for _, path in FS.listfiles(configDir()) do
-			local name = string.match(path, "([^/\\]+)%.cfg$")
+			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
 	else
@@ -3870,12 +3737,15 @@ end
 
 function Window:SaveConfig(name)
 	local json = self:_serialize()
+	local saved = false
 	if typeof(FS.writefile) == "function" then
-		ensureDir(configDir())
-		FS.writefile(configPath(name), json)
-	else
-		ConfigMemory[name] = json
+		saved = pcall(function()
+			ensureDir(configDir())
+			FS.writefile(configPath(name), json)
+		end)
 	end
+	if not saved then ConfigMemory[name] = json end
+	return saved
 end
 
 function Window:LoadConfig(name)
@@ -3901,7 +3771,7 @@ function Window:ListThemes()
 	local names = {}
 	if typeof(FS.listfiles) == "function" and typeof(FS.isfolder) == "function" and FS.isfolder(themeDir()) then
 		for _, path in FS.listfiles(themeDir()) do
-			local name = string.match(path, "([^/\\]+)%.cfg$")
+			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
 	else
@@ -4102,7 +3972,7 @@ function Window:BuildSettings(tab)
 			self:Notify(('Overwrote "%s".'):format(selected))
 		end
 	end })
-	local importBox = profiles:Textbox({ Placeholder = "Paste .cfg config", NoSave = true })
+	local importBox = profiles:Textbox({ Placeholder = "Paste config JSON", NoSave = true })
 	profiles:Button({ Name = "Export", Callback = function()
 		local copy = setclipboard or toclipboard
 		if typeof(copy) ~= "function" then self:Notify({ Text = "Clipboard is not available here." }); return end
@@ -4113,7 +3983,7 @@ function Window:BuildSettings(tab)
 		local text = importBox.Instance.Text
 		if text == "" and typeof(getclipboard) == "function" then text = getclipboard() end
 		local ok, count = self:ImportConfig(text)
-		if not ok then self:Notify({ Text = "That is not a valid .cfg config." }); return end
+		if not ok then self:Notify({ Text = "That is not a valid Blossom config." }); return end
 		importBox:Set("", true)
 		local name = cleanName(nameBox.Instance.Text)
 		if name ~= "" then
@@ -4203,7 +4073,7 @@ function Window:BuildSettings(tab)
 		end
 		local name = cleanName(themeName.Instance.Text)
 		local ok, count = self:ImportTheme(json, name)
-		if not ok then self:Notify("That is not a valid Library theme JSON."); return end
+		if not ok then self:Notify("That is not a valid Blossom theme JSON."); return end
 		themeImportBox:Set("", true)
 		refreshThemes()
 		if name ~= "" then
@@ -4265,7 +4135,7 @@ function Window:_buildWatermark(options)
 		return ok and value or 0
 	end
 	local producers = {
-		Script = function() return getScriptLabel(options) end,
+		Script = function() return options.Script or "blossom.lua" end,
 		Build = function() return options.Build or "release" end,
 		Name = function() return ("%s (@%s)"):format(player.DisplayName, player.Name) end,
 		FPS = function() return fps .. " fps" end,
@@ -4405,21 +4275,21 @@ function Window:Destroy()
 	if self.Destroyed then return end
 	self.Destroyed = true
 	for _, callback in self.UnloadCallbacks do pcall(callback) end
-	for _, connection in self.Connections do connection:Disconnect() end
+	for _, connection in self.Connections do pcall(function() connection:Disconnect() end) end
 	table.clear(Jobs)
 	table.clear(HoverSet)
 	for _, entry in Active do entry.Dead = true end
 	table.clear(Active)
 	table.clear(Tracks)
 	if FrameConnection then
-		FrameConnection:Disconnect()
+		pcall(function() FrameConnection:Disconnect() end)
 		FrameConnection = nil
 	end
 	if Focus == self then Focus = nil end
 	if ScreenRef == self.Screen then ScreenRef = nil end
-	if self.Splash then self.Splash.Destroy() end
-	self.Screen:Destroy()
-	if self.DragScreen then self.DragScreen:Destroy() end
+	if self.Splash then pcall(self.Splash.Destroy) end
+	pcall(function() self.Screen:Destroy() end)
+	if self.DragScreen then pcall(function() self.DragScreen:Destroy() end) end
 	for _, list in { self.Tabs, self.Sections, self.Extras } do
 		for _, object in list do
 			if type(object) == "table" then setmetatable(object, DeadMeta) end
@@ -4456,7 +4326,7 @@ local function resolveImage(value, callback)
 			path = string.find(value, "/", 1, true) and value or assetDir() .. "/" .. value
 		end
 		if not FS.isfile(path) then
-			warn("[Library] logo could not be loaded: " .. tostring(value))
+			warn("[Blossom] logo could not be loaded: " .. tostring(value))
 			return
 		end
 		for _ = 1, 4 do
@@ -4464,7 +4334,7 @@ local function resolveImage(value, callback)
 			if ok and asset and asset ~= "" then callback(asset) return end
 			task.wait(0.25)
 		end
-		warn("[Library] logo file exists but getcustomasset failed: " .. path)
+		warn("[Blossom] logo file exists but getcustomasset failed: " .. path)
 	end)
 end
 
@@ -4480,18 +4350,18 @@ local function createSplash(win, options)
 	local accent = Current.Accent
 	local light = accent:Lerp(Color3.new(1, 1, 1), 0.3)
 	local dark = accent:Lerp(Color3.new(0, 0, 0), 0.4)
-	local text = tostring(options.SplashText or win.Title or "Default")
+	local text = tostring(options.SplashText or win.Title or "Blossom")
 	local FONT, CELL_H, STAGGER = Enum.Font.GothamBold, 100, 0.07
 	local ease = Enum.EasingStyle.Quint
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = tostring(win.Title) .. "Splash", false, true
+	gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "BlossomSplash", false, true
 	gui.ZIndexBehavior, gui.DisplayOrder = Enum.ZIndexBehavior.Global, 10000
 	guiParent(gui)
 	splash.Gui = gui
 
 	local blur = Instance.new("BlurEffect")
-	blur.Name, blur.Size, blur.Parent = tostring(win.Title) .. "SplashBlur", 0, Lighting
+	blur.Name, blur.Size, blur.Parent = "BlossomSplashBlur", 0, Lighting
 	local dim = Instance.new("Frame")
 	dim.BackgroundColor3, dim.BackgroundTransparency, dim.BorderSizePixel = Color3.new(0, 0, 0), 1, 0
 	dim.Size, dim.Parent = UDim2.fromScale(1, 1), gui
@@ -4614,25 +4484,24 @@ function Window:_applyLogo(asset)
 	self.SideLogo = image
 end
 
-local Library = { FS = FS, Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
+local Blossom = { FS = FS, Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
 
 local LastWindow
 
-function Library.new(options)
+function Blossom.new(options)
 	options = options or {}
 	local globalEnv = typeof(getgenv) == "function" and getgenv() or nil
-	local previous = LastWindow or (globalEnv and globalEnv.__LibraryWindow)
+	local previous = LastWindow or (globalEnv and globalEnv.__BlossomWindow)
 	if previous then pcall(previous.Destroy, previous) end
 	if options.Theme and Themes[options.Theme] then
 		for key, value in Themes[options.Theme] do Current[key] = value end
 	end
 	if options.Font then FontFamily = Fonts[options.Font] or options.Font end
-	local scriptName = getScriptLabel(options)
 	do
-		local folder = tostring(options.Folder or scriptName)
+		local folder = tostring(options.Folder or options.Script or options.Title or "Blossom")
 		folder = string.gsub(folder, "%.luau?$", "")
 		folder = string.gsub(folder, '[\\/:*?"<>|]', "")
-		ROOT = folder ~= "" and folder or "Library"
+		ROOT = folder ~= "" and folder or "Blossom"
 	end
 	if options.IconBase then IconBase = type(options.IconBase) == "table" and options.IconBase or { options.IconBase } end
 	if options.IconStroke then IconStroke = options.IconStroke end
@@ -4652,26 +4521,26 @@ function Library.new(options)
 	local win = setmetatable({
 		Width = startW, Height = startH, MinSize = minSize, ColumnW = (startW - Metrics.ContentX - Metrics.Pad * 3) / 2,
 		ResizeJobs = {}, ResizeHandles = {},
-		Title = options.Title or scriptName, Tabs = {}, Sections = {}, Columns = {}, Index = {}, Binds = {}, Colors = {}, Flags = {},
+		Title = options.Title or "Blossom", Tabs = {}, Sections = {}, Columns = {}, Index = {}, Binds = {}, Colors = {}, Flags = {},
 		ThemeRows = {}, HotkeyEntries = {}, HotkeyOrder = {}, NotifyStack = {}, Connections = {}, Moved = {}, PendingThemeKeys = {}, Options = {}, Toggles = {}, UnloadCallbacks = {},
 		ThemeClock = 0, SidebarY = Metrics.FirstCategory, SidebarHasTabs = false, SidebarAfterCategory = false,
 		DPI = 1, ScaleTargets = {}, BaseMinSize = minSize,
-		Visible = true, HideUnload = options.HideUnload == true, ThemeName = options.Theme or (Themes["Necro"] and "Necro" or "Default"), MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
+		Visible = true, HideUnload = options.HideUnload == true, ThemeName = options.Theme or (Themes["Necro"] and "Necro" or "Blossom"), MenuKey = options.MenuKey or Enum.KeyCode.RightShift,
 		LastPopupTime = 0, DropdownClosedAt = 0, PopupStack = {},
 		Extras = {}, OverlayState = {}, OverlayFaders = {}, OverlayWanted = {},
 		HotkeyOnlyAssigned = options.HotkeyOnlyAssigned == true, HotkeyOnlyEnabled = options.HotkeyOnlyEnabled == true,
 	}, Window)
 	ensureLoop()
 	LastWindow, Focus = win, win
-	Library.Options, Library.Toggles = win.Options, win.Toggles
-	if globalEnv then globalEnv.__LibraryWindow = win end
+	Blossom.Options, Blossom.Toggles = win.Options, win.Toggles
+	if globalEnv then globalEnv.__BlossomWindow = win end
 
-	local screen = new("ScreenGui", { Name = scriptName, ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
+	local screen = new("ScreenGui", { Name = "Blossom", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
 	guiParent(screen)
 	win.Screen = screen
 	-- The drag outline lives in its own tiny ScreenGui. Moving anything inside the main ScreenGui makes Roblox
 	-- rebuild the geometry of the whole window (thousands of icon frames), which is what tanked FPS while dragging.
-	local dragScreen = new("ScreenGui", { Name = scriptName .. "Drag", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 101 })
+	local dragScreen = new("ScreenGui", { Name = "BlossomDrag", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 101 })
 	guiParent(dragScreen)
 	win.DragScreen = dragScreen
 	ScreenRef = screen
@@ -4878,7 +4747,7 @@ local function keyOf(name)
 end
 
 -- Registers your own SVG (the inside of an <svg> tag or a full file, 24x24 grid) under an icon name.
-function Library.AddIcon(name, svg)
+function Blossom.AddIcon(name, svg)
 	IconSVG[string.lower(name)] = svg
 	IconGeometry[string.lower(name)] = nil
 end
@@ -4944,4 +4813,4 @@ end
 
 Section.AddDivider = Section.Divider
 
-return Library
+return Blossom
