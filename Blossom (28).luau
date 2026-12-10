@@ -4725,7 +4725,7 @@ function Window:_applyLogo(asset)
 	self.SideLogo = image
 end
 
-local Blossom = { FS = FS, Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
+local Blossom = { Icon = makeIcon, FS = FS, Themes = Themes, ThemeOrder = ThemeOrder, Metrics = Metrics, Fonts = Fonts, AddThemeJSON = function(name, json, front) return addThemeJSON(name, json, front) end, GetThemeColor = function(key) return Current[key] end }
 
 local LastWindow
 
