@@ -4177,35 +4177,6 @@ function Window:BuildSettings(tab)
 	local hotkeyList = menu:Toggle({ Name = "Hotkey List", Default = not isTouchOnly(), Gear = true, Callback = function(value) self:_fadeOverlay(self.Hotkeys, value) end })
 	hotkeyList.Gear:Toggle({ Name = "Only Assigned", Default = self.HotkeyOnlyAssigned, Callback = function(value) self:SetHotkeyFilter(value, nil) end })
 	hotkeyList.Gear:Toggle({ Name = "Only Enabled", Default = self.HotkeyOnlyEnabled, Callback = function(value) self:SetHotkeyFilter(nil, value) end })
-
-	-- Mouse Lock / Unlock. While on, the mouse behaviour is forced every frame (Unlock = free cursor, Lock = locked
-	-- to the centre). The open menu keeps its own free cursor. Window.MouseLockToggle is the toggle itself, so scripts
-	-- can drive it (an on-screen button, a keybind) without owning any of this logic.
-	do
-		local STEP = "Blossom_MouseLock"
-		local mode, forced = "Unlock", false
-		local function step()
-			if self.Visible == true then return end
-			local behavior = mode == "Lock" and Enum.MouseBehavior.LockCenter or Enum.MouseBehavior.Default
-			if UserInputService.MouseBehavior ~= behavior then UserInputService.MouseBehavior = behavior end
-			if mode == "Unlock" and not UserInputService.MouseIconEnabled then UserInputService.MouseIconEnabled = true end
-		end
-		function self:SetMouseLock(value)
-			value = value == true
-			if forced == value then return end
-			forced = value
-			pcall(function() RunService:UnbindFromRenderStep(STEP) end)
-			if value then
-				RunService:BindToRenderStep(STEP, Enum.RenderPriority.Last.Value, step)
-			else
-				pcall(function() UserInputService.MouseBehavior = Enum.MouseBehavior.Default end)
-			end
-		end
-		local mouse = menu:Toggle({ Name = "Mouse Lock", Default = false, Gear = true, Keybind = Enum.KeyCode.U, Callback = function(value) self:SetMouseLock(value) end })
-		mouse.Gear:Dropdown({ Name = "Mode", Options = { "Unlock", "Lock" }, Default = "Unlock", Callback = function(value) mode = value == "Lock" and "Lock" or "Unlock" end })
-		self.MouseLockToggle = mouse
-		self:OnUnload(function() self:SetMouseLock(false) end)
-	end
 	local fontName = "Inter"
 	for name, family in Fonts do if family == FontFamily then fontName = name end end
 	menu:Dropdown({ Name = "Font", Options = FontOrder, Default = fontName, Callback = function(value) self:SetFont(value) end })
