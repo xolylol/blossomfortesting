@@ -23,7 +23,7 @@
 	            (also Blossom.Toggles / Blossom.Options), object:OnChanged(fn), object:SetValue(v), Window:OnUnload(fn).
 
 	Notifications (configured by the script author, in code):
-		Blossom.new({ Notify = { Side = "Right", Vertical = "Top", Sound = "rbxasset://sounds/electronicpingshort.wav" } })
+		Blossom.new({ Notify = { Side = "Right", Vertical = "Top", Sound = "rbxassetid://139452805868562" } })
 		Window:SetNotify({ ProgressStyle = "Inset", Duration = 5 })      -- change any setting later
 		Window:Notify("Preset applied")                                  -- default type: success
 		Window:Notify("Could not load", "error")                         -- success, error, warning, info
@@ -44,7 +44,7 @@
 	and HotkeyOnlyEnabled = true (show only binds that are on). Both can be changed in Menu > Hotkey List > gear,
 	or from code: Window:SetHotkeyFilter(onlyAssigned, onlyEnabled).
 
-	Options for Blossom.new: Title, Script, Build, Theme, MenuKey, Font (a font family string),
+	Options for Blossom.new: Title, Script, Build, Theme, MenuKey, Preset ("Auto"|"Default"|"Compact"|"Large"|"Mobile"), WatermarkToggle (click on the watermark toggles the window; default off), Font (a font family string),
 	Size and MinSize (Vector2), Resizable (default true). Window:SetSize(width, height) resizes from code.
 ]]
 
@@ -2773,7 +2773,8 @@ local NotifyDefaults = {
 	Logo = true,
 	Progress = true, ProgressStyle = "Flush", ProgressEdge = "Bottom", ProgressMode = "Shrink", ProgressHeight = 2,
 	ProgressColor = nil, -- nil = the type colour
-	Sound = false, Volume = 0.5, Pitch = 1,
+	Sound = "rbxassetid://139452805868562", Volume = 0.5, Pitch = 1,
+	Enabled = true, SoundEnabled = true,
 }
 
 local NotifyTypes = {
@@ -2854,6 +2855,11 @@ function Window:Notify(options, kind)
 	local settings = self.NotifySettings
 	local typeName = string.lower(kind or options.Type or "success")
 	local definition = self.NotifyTypes[typeName] or self.NotifyTypes.success
+
+	-- Force (the test button) shows even when disabled
+	if not options.Force and not settings.Enabled then
+		return { Gone = true, Dismiss = function() end, SetText = function() end }
+	end
 
 	-- call > type > window settings
 	local function pick(key)
@@ -2962,7 +2968,7 @@ function Window:Notify(options, kind)
 		bar.Size = grow and empty or full
 		TweenService:Create(bar, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = grow and full or empty }):Play()
 	end
-	playSound(pick("Sound"), pick("Volume"), pick("Pitch"))
+	if settings.SoundEnabled then playSound(pick("Sound"), pick("Volume"), pick("Pitch")) end
 
 	while #self.NotifyStack > math.max(1, settings.Max) do
 		self.NotifyStack[#self.NotifyStack].Dismiss()
@@ -3164,32 +3170,67 @@ function Window:SetDPI(value)
 	if not self.Moved[self.Holder] then self:_placeOverlays() end
 end
 
-local PresetOrder = { "Default", "Compact", "Large", "Mobile" }
+local PresetOrder = { "Auto", "Default", "Compact", "Large", "Mobile" }
 local Presets_ = {
 	Default = { Size = Vec2(Metrics.WindowW, Metrics.WindowH), DPI = 1 },
 	Compact = { Size = Vec2(Metrics.MinWindowW, Metrics.MinWindowH), DPI = 0.9 },
 	Large = { Size = Vec2(720, 560), DPI = 1.15 },
+	Mobile = { Size = Vec2(520, 380), DPI = 1 },
 }
+local SCREEN_MARGIN = 12
 
--- Window size presets. "Mobile" is fitted to the phone's screen and lowers the minimum size.
+local function isTouchOnly()
+	return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+end
+
+-- Fits a width x height window drawn at `dpi` into the screen. The window itself shrinks first (down to its
+-- minimum); only if the minimum still does not fit is the DPI lowered (never below 50%). Never grows anything.
+function Window:_fit(width, height, dpi)
+	local screen = self.Screen.AbsoluteSize
+	if screen.X <= 0 or screen.Y <= 0 then return width, height, dpi end
+	local availW, availH = screen.X - SCREEN_MARGIN * 2, screen.Y - SCREEN_MARGIN * 2
+	width = evenClamp(math.min(width, availW / dpi), self.MinSize.X, math.huge)
+	height = evenClamp(math.min(height, availH / dpi), self:_minHeight(), math.huge)
+	local fit = math.min(availW / width, availH / height)
+	if fit < dpi then dpi = math.max(floor(fit * 100) / 100, 0.5) end
+	return width, height, dpi
+end
+
+-- Keeps the window on screen after the viewport changed (rotation, resize, on-screen keyboard).
+function Window:_refit()
+	local screen = self.Screen.AbsoluteSize
+	if screen.X <= 0 or screen.Y <= 0 or not self.Holder then return end
+	local width, height, dpi = self:_fit(self.Width, self.Height, self.DPI)
+	if dpi < self.DPI then self:SetDPI(dpi) end
+	if width ~= self.Width or height ~= self.Height then self:_applySize(width, height) end
+	if self.Moved[self.Holder] then
+		local position = self.Holder.Position
+		local halfW, halfH = self.Width * self.DPI / 2, self.Height * self.DPI / 2
+		local x = math.clamp(position.X.Offset, halfW, math.max(halfW, screen.X - halfW))
+		local y = math.clamp(position.Y.Offset, halfH, math.max(halfH, screen.Y - halfH))
+		if x ~= position.X.Offset or y ~= position.Y.Offset then snap(self.Holder, "Position", Offset(x, y)) end
+	end
+end
+
+-- Window size presets. "Auto" picks Mobile on touch-only devices and Default elsewhere. Every preset is fitted to
+-- the screen, so no preset can open partly off screen.
 function Window:ApplyPreset(name)
+	if name == "Auto" then name = isTouchOnly() and "Mobile" or "Default" end
 	local preset = Presets_[name]
+	if not preset then return end
 	local minSize = self.BaseMinSize
 	if name == "Mobile" then
-		local camera = workspace.CurrentCamera
-		local view = camera and camera.ViewportSize or Vec2(800, 360)
-		minSize = Vec2(400, 260)
-		preset = { Size = Vec2(math.clamp(view.X - 40, 400, 520), math.clamp(view.Y - 40, 260, 380)), DPI = 1 }
+		minSize = Vec2(math.min(400, minSize.X), math.min(260, minSize.Y))
+		minSize = Vec2(minSize.X - minSize.X % 2, minSize.Y - minSize.Y % 2)
 	end
-	if not preset then return end
 	self:CloseFloating()
 	self.MinSize = minSize
-	self:SetDPI(preset.DPI)
-	local width = evenClamp(preset.Size.X, self.MinSize.X, math.huge)
-	local height = evenClamp(preset.Size.Y, self:_minHeight(), math.huge)
+	local width, height, dpi = self:_fit(preset.Size.X, preset.Size.Y, preset.DPI)
+	self:SetDPI(dpi)
 	self.Moved[self.Holder] = nil
 	self:_applySize(width, height)
 	self:_placeOverlays()
+	self.Preset = name
 end
 
 function Window:_beginResize(axisX, axisY, onEnd)
@@ -4097,7 +4138,7 @@ function Window:BuildSettings(tab)
 	menu:Dropdown({ Name = "Font", Options = FontOrder, Default = fontName, Callback = function(value) self:SetFont(value) end })
 	menu:Dropdown({ Name = "Text Weight", Options = WeightOrder, Default = BodyWeight.Name, Callback = function(value) self:SetTextWeight(value) end })
 	local dpiSlider
-	menu:Dropdown({ Name = "Preset", Options = PresetOrder, Default = "Default", NoSave = true, Callback = function(value)
+	menu:Dropdown({ Name = "Preset", Options = PresetOrder, Default = self.Preset or "Default", NoSave = true, Callback = function(value)
 		self:ApplyPreset(value)
 		if dpiSlider then dpiSlider:Set(self.DPI * 100, true) end
 	end })
@@ -4182,6 +4223,24 @@ function Window:BuildSettings(tab)
 	autoloadList = autoload:Dropdown({ Name = "Config", Options = self:ListConfigs(), Default = saved, Empty = "No configs yet", NoSave = true, Callback = function(value)
 		autoloadName = value
 		storeAutoload()
+	end })
+
+	local notify = self.NotifySettings
+	local notifications = tab:Section({ Name = "Notifications", Icon = "bell", Side = 2 })
+	notifications:Toggle({ Name = "Enabled", Default = notify.Enabled, Callback = function(value) notify.Enabled = value end })
+	notifications:Dropdown({ Name = "Side", Options = { "Left", "Right" }, Default = notify.Side, Callback = function(value) self:SetNotify({ Side = value }) end })
+	notifications:Dropdown({ Name = "Position", Options = { "Top", "Bottom" }, Default = notify.Vertical, Callback = function(value) self:SetNotify({ Vertical = value }) end })
+	notifications:Slider({ Name = "Duration", Min = 1, Max = 10, Decimals = 1, Default = notify.Duration, Suffix = "s", Callback = function(value) notify.Duration = value end })
+	notifications:Toggle({ Name = "Sound", Default = notify.SoundEnabled and notify.Sound ~= false, Callback = function(value)
+		notify.SoundEnabled = value
+		if value and not notify.Sound then notify.Sound = NotifyDefaults.Sound end
+	end })
+	notifications:Textbox({ Name = "Sound ID", Placeholder = "Sound ID", Default = tostring(notify.Sound or NotifyDefaults.Sound), Callback = function(value)
+		notify.Sound = value ~= "" and value or NotifyDefaults.Sound
+	end })
+	notifications:Slider({ Name = "Volume", Min = 0, Max = 100, Default = notify.Volume * 100, Suffix = "%", Callback = function(value) notify.Volume = value / 100 end })
+	notifications:Button({ Name = "Test Notification", Callback = function()
+		self:Notify({ Text = "This is a test notification.", Type = "info", Force = true })
 	end })
 
 	local theming = tab:Section({ Name = "Theming", Icon = "cube", Side = 2 })
@@ -4388,17 +4447,19 @@ function Window:_buildWatermark(options)
 	layout()
 	self.WatermarkLayout = layout
 	self:_makeDraggable(frame, frame)
-	-- A click on the watermark (not a drag) opens / closes the window.
-	local pressAt
-	frame.InputBegan:Connect(function(input)
-		if isClick(input) then pressAt = mousePos() end
-	end)
-	frame.InputEnded:Connect(function(input)
-		if not isClick(input) or not pressAt then return end
-		local moved = (mousePos() - pressAt).Magnitude
-		pressAt = nil
-		if moved < 4 then self:Toggle() end
-	end)
+	-- Opt-in only (Blossom.new{ WatermarkToggle = true }): a click on the watermark opens / closes the window.
+	if options and options.WatermarkToggle == true then
+		local pressAt
+		frame.InputBegan:Connect(function(input)
+			if isClick(input) then pressAt = mousePos() end
+		end)
+		frame.InputEnded:Connect(function(input)
+			if not isClick(input) or not pressAt then return end
+			local moved = (mousePos() - pressAt).Magnitude
+			pressAt = nil
+			if moved < 4 then self:Toggle() end
+		end)
+	end
 end
 
 function Window:_buildHotkeys()
@@ -4778,7 +4839,9 @@ function Blossom.new(options)
 	if options.Resizable ~= false then win:_buildResize() end
 	win:_placeOverlays()
 	win.WatermarkLayout()
-	table.insert(win.Connections, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() win:_placeOverlays() end))
+	table.insert(win.Connections, screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() win:_refit() win:_placeOverlays() end))
+	win:_refit()
+	if options.Preset then win:ApplyPreset(options.Preset) end
 
 	win:_makeDraggable(root, holder, function(point) return not win:_overControl(point) end)
 
