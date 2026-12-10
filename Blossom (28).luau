@@ -3225,7 +3225,15 @@ function Window:ApplyPreset(name)
 	end
 	self:CloseFloating()
 	self.MinSize = minSize
-	local width, height, dpi = self:_fit(preset.Size.X, preset.Size.Y, preset.DPI)
+	local presetSize = preset.Size
+	if name == "Mobile" then
+		-- Sized from the real screen: ~3/4 of the width, full height (capped), then _fit trims whatever overflows.
+		local screen = self.Screen.AbsoluteSize
+		if screen.X > 0 and screen.Y > 0 then
+			presetSize = Vec2(math.clamp(screen.X * 0.76, 440, 680), math.min(screen.Y, 560))
+		end
+	end
+	local width, height, dpi = self:_fit(presetSize.X, presetSize.Y, preset.DPI)
 	self:SetDPI(dpi)
 	self.Moved[self.Holder] = nil
 	self:_applySize(width, height)
@@ -3233,6 +3241,8 @@ function Window:ApplyPreset(name)
 	self.Preset = name
 end
 
+-- Resizing only moves an outline while the pointer is down; the real window is laid out once, on release.
+-- Re-laying out every column, slider and dropdown on each pointer move is what made manual resizing drop FPS.
 function Window:_beginResize(axisX, axisY, onEnd)
 	if self.Search.Open then return end
 	self:CloseFloating()
@@ -3241,15 +3251,47 @@ function Window:_beginResize(axisX, axisY, onEnd)
 	local position = self.Holder.Position
 	local dpi = self.DPI
 	local left, top = position.X.Offset - startW * dpi / 2, position.Y.Offset - startH * dpi / 2
+	local width, height = startW, startH
+
+	local preview = new("Frame", {
+		Name = "WindowResizePreview",
+		Position = Offset(round(left), round(top)),
+		Size = Offset(round(startW * dpi), round(startH * dpi)),
+		Bg = "Accent", BackgroundTransparency = 1,
+		Border = "Accent", Radius = 10,
+		Active = false, ZIndex = 31,
+	}, self.DragScreen)
+	local previewStroke = Instance.new("UIStroke")
+	previewStroke.Name = "DragPreviewStroke"
+	previewStroke.Color = preview.BackgroundColor3
+	previewStroke.Thickness = 1.5
+	previewStroke.Transparency = 1
+	previewStroke.Parent = preview
+	TweenService:Create(preview, TweenInfo.new(0.05), { BackgroundTransparency = 0.88 }):Play()
+	TweenService:Create(previewStroke, TweenInfo.new(0.05), { Transparency = 0.15 }):Play()
+
+	self.Moving = true -- pauses hover sweep and per-frame column checks while resizing
 	beginDrag(function(point)
 		local delta, screen = point - start, self.Screen.AbsoluteSize
-		local width = axisX == 1 and evenClamp(startW + delta.X / dpi, self.MinSize.X, (screen.X - left - 4) / dpi) or startW
-		local height = axisY == 1 and evenClamp(startH + delta.Y / dpi, minHeight, (screen.Y - top - 4) / dpi) or startH
-		if width == self.Width and height == self.Height then return end
-		self.Moved[self.Holder] = true
-		snap(self.Holder, "Position", Offset(left + width * dpi / 2, top + height * dpi / 2))
-		self:_applySize(width, height)
-	end, onEnd)
+		local nextW = axisX == 1 and evenClamp(startW + delta.X / dpi, self.MinSize.X, (screen.X - left - 4) / dpi) or startW
+		local nextH = axisY == 1 and evenClamp(startH + delta.Y / dpi, minHeight, (screen.Y - top - 4) / dpi) or startH
+		if nextW == width and nextH == height then return end
+		width, height = nextW, nextH
+		preview.Size = Offset(round(width * dpi), round(height * dpi))
+	end, function()
+		self.Moving = false
+		if width ~= startW or height ~= startH then
+			self.Moved[self.Holder] = true
+			snap(self.Holder, "Position", Offset(left + width * dpi / 2, top + height * dpi / 2))
+			self:_applySize(width, height)
+		end
+		TweenService:Create(preview, TweenInfo.new(0.175), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(previewStroke, TweenInfo.new(0.175), { Transparency = 1 }):Play()
+		task.delay(0.2, function()
+			if preview.Parent then preview:Destroy() end
+		end)
+		if onEnd then onEnd() end
+	end)
 end
 
 function Window:_buildResize()
@@ -3269,9 +3311,12 @@ function Window:_buildResize()
 		end)
 		table.insert(self.ResizeHandles, button)
 	end
-	handle("ResizeRight", Dim2(1, 3, 0, 12), Dim2(0, 6, 1, -30), Vec2(1, 0), 1, 0)
-	handle("ResizeBottom", Dim2(0, 12, 1, 3), Dim2(1, -30, 0, 6), Vec2(0, 1), 0, 1)
-	handle("ResizeCorner", Dim2(1, 3, 1, 3), Offset(18, 18), Vec2(1, 1), 1, 1)
+	-- Fingers are fatter than a cursor: touch-only devices get larger grips (they stay inside the window padding).
+	local touch = isTouchOnly()
+	local edge, corner = touch and 12 or 6, touch and 28 or 18
+	handle("ResizeRight", Dim2(1, 3, 0, 12), Dim2(0, edge, 1, -30), Vec2(1, 0), 1, 0)
+	handle("ResizeBottom", Dim2(0, 12, 1, 3), Dim2(1, -30, 0, edge), Vec2(0, 1), 0, 1)
+	handle("ResizeCorner", Dim2(1, 3, 1, 3), Offset(corner, corner), Vec2(1, 1), 1, 1)
 end
 
 function Window:_makeDraggable(handle, target, allowed)
