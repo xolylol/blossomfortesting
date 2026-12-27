@@ -1655,6 +1655,8 @@ local function register(section, object, options, item)
 		flag = base .. "#" .. count
 	end
 	win.Flags[flag] = object
+	win.FlagSeq = (win.FlagSeq or 0) + 1
+	object.FlagIndex = win.FlagSeq -- configs are applied in creation order (master toggles before their sub settings)
 	local registry = item.Kind == "Toggle" and win.Toggles or win.Options
 	registry[flag] = object
 	object.Flag = flag
@@ -1760,8 +1762,16 @@ function Section:Toggle(options)
 	render(false)
 	syncHotkey()
 	local flag = register(self, toggle, options, item)
-	if flag and toggle.Keybind then win.Flags[flag .. "/Key"] = toggle.Keybind end
-	if flag and toggle.Color then win.Flags[flag .. "/Color"] = toggle.Color end
+	if flag and toggle.Keybind then
+		win.Flags[flag .. "/Key"] = toggle.Keybind
+		win.FlagSeq += 1
+		toggle.Keybind.FlagIndex = win.FlagSeq
+	end
+	if flag and toggle.Color then
+		win.Flags[flag .. "/Color"] = toggle.Color
+		win.FlagSeq += 1
+		toggle.Color.FlagIndex = win.FlagSeq
+	end
 	return toggle
 end
 
@@ -3914,8 +3924,9 @@ end
 function Window:_snapshot()
 	local data = { _format = "Blossom config", _version = 2 }
 	for flag, object in self.Flags do
-		local value = encodeValue(object)
-		if value ~= nil then
+		local okEncode, value = pcall(encodeValue, object)
+		if not okEncode then warn("[Blossom] could not save '" .. tostring(flag) .. "': " .. tostring(value)) end
+		if okEncode and value ~= nil then
 			local tab, section, name = string.match(flag, "^([^/]+)/([^/]+)/(.+)$")
 			if tab then
 				data[tab] = data[tab] or {}
@@ -3938,31 +3949,112 @@ function Window:_serialize()
 	return self:ExportConfig()
 end
 
--- Returns (ok, how many settings were applied). Also reads the old flat format.
-function Window:_deserialize(json)
-	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
-	if not ok or type(data) ~= "table" then return false, 0 end
-	local applied = 0
-	local function apply(flag, value)
-		local object = self.Flags[flag]
-		if object and pcall(applyValue, object, value) then applied += 1 end
+local function deepEqual(a, b)
+	if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 0.0001 end
+	if type(a) ~= type(b) then return false end
+	if type(a) ~= "table" then return a == b end
+	for key, value in a do
+		if not deepEqual(value, b[key]) then return false end
 	end
+	for key in b do
+		if a[key] == nil then return false end
+	end
+	return true
+end
+
+-- Brings a value from the file into the exact shape encodeValue produces, so "already the same" can be detected.
+local function normalizeWanted(object, value)
+	if object.Swatch then
+		local source = type(value) == "table" and value or { Color = value }
+		local color = tostring(source.Color or "")
+		if string.sub(color, 1, 1) ~= "#" then color = "#" .. color end
+		local out = { Color = string.lower(color), Alpha = roundNumbers(source.Alpha ~= nil and source.Alpha or object.Alpha) }
+		if source.Animation and source.Animation ~= "None" then out.Animation = source.Animation end
+		return out
+	elseif object.Chip then
+		if type(value) ~= "table" then return value end
+		return { Key = (value.Key and value.Key ~= false) and value.Key or "None", Mode = value.Mode or object.Mode }
+	elseif object.Multi then
+		if type(value) ~= "table" then return value end
+		local list = {}
+		for key, option in value do
+			if type(key) == "number" then table.insert(list, option) elseif option then table.insert(list, key) end
+		end
+		table.sort(list)
+		return list
+	end
+	return roundNumbers(value)
+end
+
+-- Returns (ok, how many settings matched, how many entries have no control). Also reads the old flat format.
+-- Order is deterministic (creation order, not hash order) and several passes are made: callbacks can rebuild
+-- other controls or reset them, so whatever still differs from the file is applied again until it settles.
+function Window:_deserialize(json)
+	if type(json) ~= "string" then return false, 0, 0 end
+	json = string.gsub(json, "^\239\187\191", "") -- UTF-8 BOM
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, json)
+	if not ok or type(data) ~= "table" then return false, 0, 0 end
+
+	local wanted = {}
 	for key, value in data do
-		if string.sub(key, 1, 1) ~= "_" or key == "_custom" then
+		if key == "_custom" then
+			if type(value) == "table" then
+				for flag, item in value do wanted[flag] = item end
+			end
+		elseif string.sub(key, 1, 1) ~= "_" then
 			if self.Flags[key] then
-				apply(key, value)
+				wanted[key] = value
 			elseif type(value) == "table" then
-				for inner, item in value do
-					if key == "_custom" then
-						apply(inner, item)
-					elseif type(item) == "table" then
-						for name, entry in item do apply(key .. "/" .. inner .. "/" .. name, entry) end
+				for section, items in value do
+					if type(items) == "table" then
+						for name, entry in items do wanted[key .. "/" .. section .. "/" .. name] = entry end
 					end
 				end
 			end
 		end
 	end
-	return applied > 0, applied
+
+	local done, stuck = {}, {}
+	for pass = 1, 4 do
+		local queue = {}
+		for flag, value in wanted do
+			local object = self.Flags[flag]
+			if object and not stuck[flag] then table.insert(queue, { flag, object, value }) end
+		end
+		table.sort(queue, function(a, b)
+			local ia, ib = a[2].FlagIndex or math.huge, b[2].FlagIndex or math.huge
+			if ia ~= ib then return ia < ib end
+			return a[1] < b[1]
+		end)
+		local touched = false
+		for _, entry in queue do
+			local flag, object, value = entry[1], entry[2], entry[3]
+			local okNow, current = pcall(encodeValue, object)
+			if okNow and current ~= nil and deepEqual(current, normalizeWanted(object, value)) then
+				done[flag] = true
+			else
+				local okSet, err = pcall(applyValue, object, value)
+				if okSet then
+					done[flag] = true
+					touched = true
+					local okAfter, after = pcall(encodeValue, object)
+					-- the control refuses this value (out of range, unknown option): do not fight it on every pass
+					if okNow and okAfter and deepEqual(current, after) then stuck[flag] = true end
+				else
+					stuck[flag] = true
+					warn("[Blossom] config: could not apply '" .. tostring(flag) .. "': " .. tostring(err))
+				end
+			end
+		end
+		if not touched then break end
+		task.wait(0.05) -- let callbacks that build or reset other controls finish before the next pass
+	end
+
+	local applied, missing = 0, 0
+	for flag in wanted do
+		if done[flag] then applied += 1 elseif not self.Flags[flag] then missing += 1 end
+	end
+	return applied > 0, applied, missing
 end
 
 function Window:ImportConfig(text)
@@ -3976,8 +4068,9 @@ function Window:ListConfigs()
 			local name = string.match(path, "([^/\\]+)%.json$")
 			if name then table.insert(names, name) end
 		end
-	else
-		for name in ConfigMemory do table.insert(names, name) end
+	end
+	for name in ConfigMemory do
+		if not table.find(names, name) then table.insert(names, name) end
 	end
 	table.sort(names)
 	return names
@@ -3999,7 +4092,8 @@ function Window:GetConfigText(name)
 end
 
 function Window:SaveConfig(name)
-	local json = self:_serialize()
+	local okJson, json = pcall(function() return self:_serialize() end)
+	if not okJson then warn("[Blossom] could not build config '" .. tostring(name) .. "': " .. tostring(json)); return false end
 	local saved = false
 	if typeof(FS.writefile) == "function" then
 		saved = pcall(function()
@@ -4007,14 +4101,14 @@ function Window:SaveConfig(name)
 			FS.writefile(configPath(name), json)
 		end)
 	end
-	if not saved then ConfigMemory[name] = json end
+	if saved then ConfigMemory[name] = nil else ConfigMemory[name] = json; warn("[Blossom] could not write config '" .. tostring(name) .. "' to disk, kept in memory only") end
 	return saved
 end
 
 function Window:LoadConfig(name)
 	local json = self:GetConfigText(name)
 	if json then return self:_deserialize(json) end
-	return false
+	return false, 0, 0
 end
 
 function Window:DeleteConfig(name)
@@ -4219,8 +4313,14 @@ function Window:BuildSettings(tab)
 	end })
 	profiles:Button({ Name = "Load", Callback = function()
 		if not selected then return end
-		local ok = self:LoadConfig(selected)
-		self:Notify((ok and 'Loaded "%s".' or 'Could not load "%s".'):format(selected), ok and "success" or "error")
+		local ok, count, missing = self:LoadConfig(selected)
+		if ok then
+			local text = ('Loaded "%s" (%d settings).'):format(selected, count or 0)
+			if (missing or 0) > 0 then text = text .. (" %d not found."):format(missing) end
+			self:Notify(text, "success")
+		else
+			self:Notify(('Could not load "%s".'):format(selected), "error")
+		end
 	end })
 	profiles:Button({ Name = "Delete", Callback = function()
 		if selected then
